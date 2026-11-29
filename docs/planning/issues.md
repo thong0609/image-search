@@ -136,3 +136,15 @@ Chưa sửa trong lượt kiểm tra này.
 - Kiểm tra toàn bộ trước chỉnh tổng hợp: 340 passed, 11 skipped; sau chỉnh tổng hợp,
   18 test liên quan canonical/stream/Neo4j passed. Ruff sạch.
 - Chưa publish; chưa đánh giá lại mọi quyết định gộp ngữ nghĩa khác trong corpus.
+
+## PLN-001 — Planner tự mở rộng một yêu cầu thành nhiều target
+
+- Sửa prompt open-graph-pattern-v2 và planner-draft-scope-v7: chỉ tách các mục tiêu người dùng
+  yêu cầu rõ; không tự thêm cảnh toàn cảnh/chi tiết, ban ngày, bộ phận hoặc đặc điểm.
+- Cache của planner open graph dùng đúng prompt open graph để vô hiệu hóa plan cũ khi đổi prompt.
+- Thử API thật: câu “ảnh đô thị manor centural park ở hà nội” trả single, 1 target, không thêm
+  chi tiết; câu yêu cầu toàn cảnh và bên trong nhà mẫu trả 2 target.
+- Câu đối chứng “ảnh mặt tiền màu đỏ có cửa kính” giữ 1 target nhưng code gán multi-hop vì
+  pattern có nhiều cạnh. Sai lệch nhãn này còn tồn tại, chưa sửa trong thay đổi prompt tách target.
+- Fixture: tests/fixtures/planner-target-scope-cases.jsonl. Kết quả thật:
+  var/verification/planner-target-scope/results.json. Một lượt mỗi câu, chưa đánh giá độ ổn định nhiều lượt.
