@@ -30,10 +30,13 @@ class SearchService:
         self.library = None
         self.index = None
         self.loaded_graph_config = None
+        self.loaded_config_id = None
+        self.background_preparation = False
+        self.refresh_requested = None
         self.local_planner = HeuristicPlanner()
         self.plans = PlanCache(PlannerSettings().cache_size)
 
-    def load(self, needs_encoder=True):
+    def load(self, needs_encoder=True, *, refresh=False):
         from image_search.embedding.settings import EmbeddingSettings
         from image_search.embedding.siglip2 import Siglip2Embedding
         from image_search.retrieval.runtime import load_engine
@@ -48,6 +51,14 @@ class SearchService:
 
             with self.library.engine.connect() as conn:
                 active = self.library.active_config(conn)
+            if (
+                self.background_preparation
+                and not refresh
+                and (self.engine is None or self.loaded_config_id != active["id"])
+            ):
+                if self.refresh_requested:
+                    self.refresh_requested()
+                raise ValueError("Phiên bản mới đang được chuẩn bị ở nền")
             collection = active["vector_index"].get("collection", retrieval.qdrant_collection)
             retrieval = retrieval.model_copy(update={"qdrant_collection": collection})
             graph_settings = GraphSettings().model_copy(
@@ -63,18 +74,36 @@ class SearchService:
             if self.engine is not None and (
                 self.engine.vector_store.collection != collection
                 or self.loaded_graph_config != active["graph_config"]
+                or self.loaded_config_id != active["id"]
             ):
+                if self.background_preparation and not refresh:
+                    if self.refresh_requested:
+                        self.refresh_requested()
+                    raise ValueError("Phiên bản mới đang được chuẩn bị ở nền")
                 self.engine.vector_store.client.close()
                 self.engine.graph_store.driver.close()
                 self.engine = None
-                if self.encoder is not None:
-                    self.encoder.vector_store.client.close()
-                    self.encoder = None
         if self.engine is None:
             engine, corpus, index = load_engine(embedding, retrieval, graph_settings=graph_settings)
             self.engine = engine
             self.loaded_graph_config = active["graph_config"] if active else None
             self.index = index
+            self.loaded_config_id = active["id"] if active else None
+            if self.encoder is not None:
+                old = self.encoder.index
+                keys = ("model", "revision", "preprocessing", "libraries")
+                compatible = (
+                    all(old["config"].get(k) == index["config"].get(k) for k in keys)
+                    and old["processor_sha256"] == index["processor_sha256"]
+                    and old["shape"][1] == index["shape"][1]
+                )
+                self.encoder.vector_store.client.close()
+                if compatible:
+                    self.encoder.index = index
+                    self.encoder.corpus = corpus
+                    self.encoder.vector_store = engine.vector_store
+                else:
+                    self.encoder = None
             self.local_planner = HeuristicPlanner(
                 getattr(engine.graph_store, "planner_entities", ())
             )
@@ -84,10 +113,16 @@ class SearchService:
         if needs_encoder and self.encoder is None:
             self.encoder = Siglip2Embedding(embedding, collection=retrieval.qdrant_collection)
 
+    def snapshot_changed(self):
+        if self.library is None or self.loaded_config_id is None:
+            return False
+        with self.library.engine.connect() as conn:
+            return self.library.active_config(conn)["id"] != self.loaded_config_id
+
     def prepare(self):
         """Load corpus/BM25/graph/model and warm inference before accepting searches."""
         with self.lock:
-            self.load()
+            self.load(refresh=True)
             vectors, _ = self.encoder.encode_texts(["ảnh"])
             self.engine.search("ảnh", vectors[0], "hybrid", 1)
 

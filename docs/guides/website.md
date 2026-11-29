@@ -275,3 +275,16 @@ Mỗi bước có hàng đợi tối đa 32 batch; đầy hàng đợi thì bư�
 Không có rào chờ toàn bộ file trước trích xuất, chuẩn hóa hay staging. Chỉ kiểm tra cuối lượt
 và Publish cần đủ các batch hợp lệ. Sau cập nhật code cần khởi động lại backend và worker;
 việc khởi động lại không thay thế thao tác Tiếp tục/Publish của admin với lượt đang tạm dừng.
+
+### Tự chuẩn bị lại sau Publish
+
+Khi `IMAGE_SEARCH_PRELOAD_SEARCH=true`, backend kiểm tra ID phiên bản active trong PostgreSQL
+mỗi giây. Publish ở worker riêng vẫn được phát hiện mà không cần request tìm kiếm.
+Backend chuyển `/health/search` sang `preparing`, nạp corpus/BM25/graph mới và warmup retrieval,
+rồi mới báo `ready`; giao diện dùng trạng thái này để hiện vòng xoay chuẩn bị.
+Nếu phiên bản đổi ngay trước một request, request không được tự nạp model trong luồng tìm kiếm.
+
+Model SigLIP2 đã nạp được dùng lại khi model/revision, preprocessing, libraries, processor hash
+và số chiều tương thích. Thay cấu hình encoder thì model được nạp lại trong luồng nền.
+Publish và chuẩn bị tìm kiếm là hai trạng thái khác nhau: sau Publish có thể cần chờ vài giây
+đến khi backend báo ready. Không gọi planner/LLM trong bước chuẩn bị.
