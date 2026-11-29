@@ -19,9 +19,7 @@ def main():
     p = commands.add_parser("extract")
     p.add_argument("input", type=Path)
     p.add_argument("--output-dir", type=Path, required=True)
-    p.add_argument(
-        "--max-requests", type=int, required=True, help="Giới hạn số request mới, bao gồm retry"
-    )
+    p.add_argument("--max-requests", type=int, help="Tùy chọn: giới hạn request khi được chỉ định")
     p = commands.add_parser("build")
     p.add_argument("extractions", type=Path)
     p.add_argument("--decisions", type=Path)
@@ -31,9 +29,8 @@ def main():
     p.add_argument("--output", type=Path, required=True)
     p = commands.add_parser("resolve")
     p.add_argument("artifact", type=Path)
-    p.add_argument("--candidates", type=Path, required=True)
     p.add_argument("--output-dir", type=Path, required=True)
-    p.add_argument("--max-requests", type=int, required=True)
+    p.add_argument("--max-requests", type=int)
     p = commands.add_parser("vector-candidates")
     p.add_argument("artifact", type=Path)
     p.add_argument("--output", type=Path, required=True)
@@ -41,7 +38,7 @@ def main():
     p.add_argument("csv", type=Path, nargs="+")
     p.add_argument("--output-dir", type=Path, required=True)
     p.add_argument("--workers", type=int, default=16)
-    p.add_argument("--max-requests", type=int, required=True)
+    p.add_argument("--max-requests", type=int)
     p.add_argument("--max-chars", type=int, default=9000)
     p.add_argument("--max-records", type=int, default=8)
     p.add_argument("--max-tokens", type=int, default=8192)
@@ -73,7 +70,7 @@ def main():
             groups = prepare(args.csv, args.max_chars)
             write_json(args.output, {"groups": groups, "sha256": digest(groups)})
         elif args.command == "extract":
-            if args.max_requests < 1:
+            if args.max_requests is not None and args.max_requests < 1:
                 raise ValueError("max-requests phải >=1")
             prepared = read_json(args.input)
             if prepared["sha256"] != digest(prepared["groups"]):
@@ -86,15 +83,13 @@ def main():
             write_json(args.output, artifact)
             write_json(args.output.with_suffix(".candidates.json"), candidates(artifact))
         elif args.command == "resolve":
-            from image_search.graph.offline.resolve import resolve
+            from image_search.ingestion.normalization import normalize_active
 
-            if args.max_requests < 1:
+            if args.max_requests is not None and args.max_requests < 1:
                 raise ValueError("max-requests phải >=1")
-            resolve(
+            normalize_active(
                 read_json(args.artifact),
-                read_json(args.candidates),
                 args.output_dir,
-                Settings(),
                 args.max_requests,
             )
         elif args.command == "vector-candidates":
@@ -118,7 +113,11 @@ def main():
             from image_search.graph.settings import GraphSettings
 
             settings = GraphSettings()
-            encoder = Siglip2Embedding(EmbeddingSettings())
+            from image_search.config import get_settings
+
+            encoder = Siglip2Embedding(
+                EmbeddingSettings(), qdrant_timeout=get_settings().qdrant_write_timeout
+            )
             try:
                 with create_graph_driver(settings) as driver:
                     result = stage(read_json(args.artifact), encoder, driver, settings.database)

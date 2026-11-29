@@ -16,7 +16,10 @@ def main() -> None:
     args = parser.parse_args()
     settings = get_settings()
     configure_logging(settings.log_level)
-    engine, client = create_database_engine(settings), create_qdrant_client(settings)
+    engine, client = (
+        create_database_engine(settings),
+        create_qdrant_client(settings, timeout=settings.qdrant_write_timeout),
+    )
     readiness = Readiness(engine, client, LocalObjectStorage(settings.storage_root))
     worker = ImportWorker(engine, client, settings)
     try:

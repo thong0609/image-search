@@ -6,7 +6,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import httpx
-from pydantic import Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from image_search.baseline.records import read_approved_records
@@ -15,13 +15,24 @@ from image_search.graph.offline.models import Extraction, digest, output_schema
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_prefix="SHOPAIKEY_", extra="ignore")
-    api_key: SecretStr
-    base_url: str = "https://api.shopaikey.com/v1"
+    model_config = SettingsConfigDict(
+        env_file=".env", env_prefix="GRAPH_OFFLINE_", extra="ignore", populate_by_name=True
+    )
+    api_key: SecretStr = Field(
+        validation_alias=AliasChoices("GRAPH_OFFLINE_API_KEY", "OPENAI_API_KEY")
+    )
+    base_url: str = "https://api.openai.com/v1"
     model: str = "gpt-6-luna"
     max_tokens: int = Field(default=4096, ge=128)
     timeout: float = Field(default=180, gt=0)
     retries: int = Field(default=1, ge=0, le=3)
+
+    def validate_endpoint(self):
+        if self.base_url.rstrip("/") != "https://api.openai.com/v1":
+            raise ValueError("Offline graph hiện chỉ dùng endpoint OpenAI chính thức")
+
+    def request_options(self):
+        return {"max_completion_tokens": self.max_tokens, "reasoning_effort": "low"}
 
 
 def atomic_json(path, value):
@@ -59,9 +70,8 @@ def prepare(csv_path, max_chars=18000):
     return groups
 
 
-def run(groups, output, settings, max_requests):
-    if settings.base_url.rstrip("/") != "https://api.shopaikey.com/v1":
-        raise ValueError("Endpoint không đúng ShopAIKey đã chọn")
+def run(groups, output, settings, max_requests=None):
+    settings.validate_endpoint()
     output = Path(output)
     prompt = Path(__file__).with_name("prompt.txt").read_text()
     config = {
@@ -70,6 +80,7 @@ def run(groups, output, settings, max_requests):
         "prompt": prompt,
         "schema": output_schema(),
         "max_tokens": settings.max_tokens,
+        "request_options": settings.request_options(),
     }
     responses, calls = [], 0
     with httpx.Client(
@@ -94,7 +105,7 @@ def run(groups, output, settings, max_requests):
                     {"role": "system", "content": prompt},
                     {"role": "user", "content": json.dumps(group, ensure_ascii=False)},
                 ],
-                "max_tokens": settings.max_tokens,
+                **settings.request_options(),
                 "stream": False,
                 "response_format": {
                     "type": "json_schema",
@@ -106,7 +117,7 @@ def run(groups, output, settings, max_requests):
                 },
             }
             for attempt in range(settings.retries + 1):
-                if calls >= max_requests:
+                if max_requests is not None and calls >= max_requests:
                     raise ValueError("Đạt giới hạn request; kết quả đã lưu để tiếp tục")
                 calls += 1
                 started = time.perf_counter()

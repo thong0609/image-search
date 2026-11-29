@@ -71,6 +71,31 @@ class Publisher:
                 if offset is None:
                     break
             if not staged:
+                records = [r for p in source.payloads.values() for r in p["records"]]
+                dataset = active["graph_config"].get("dataset_id", gs.dataset_id)
+                graph_config = self.prepare_open(
+                    active, records, old, source.payloads, driver, dataset
+                )
+                with self.engine.begin() as conn:
+                    conn.execute(sa.text("SELECT pg_advisory_xact_lock(1948602)"))
+                    current = (
+                        conn.execute(
+                            sa.select(search_configs)
+                            .where(search_configs.c.status == "active")
+                            .with_for_update()
+                        )
+                        .mappings()
+                        .one()
+                    )
+                    if current["id"] != active["id"]:
+                        raise ValueError("Active config changed during graph publication")
+                    conn.execute(
+                        search_configs.update()
+                        .where(search_configs.c.id == current["id"])
+                        .values(
+                            graph_config=graph_config, graph_revision=current["graph_revision"] + 1
+                        )
+                    )
                 return
             stage_hash = digest(
                 sorted([p.payload for p in staged], key=lambda p: p["record"]["record_id"])
@@ -124,6 +149,7 @@ class Publisher:
             target_graph = GraphStore(driver, new_gs, index["search_metadata_sha256"])
             target_graph.import_graph(graph, index, payloads)
             target_graph.validate(index, payloads)
+            graph_config = self.prepare_open(active, records, index, payloads, driver, generation)
             config_id = uuid5(NAMESPACE_URL, generation)
             with self.engine.begin() as conn:
                 conn.execute(sa.text("SELECT pg_advisory_xact_lock(1948602)"))
@@ -204,7 +230,7 @@ class Publisher:
                             "import_id": str(self.root["id"]),
                             "staging_hash": stage_hash,
                         },
-                        graph_config={"dataset_id": generation},
+                        graph_config=graph_config,
                         graph_revision=active["graph_revision"] + 1,
                         fusion_config={"branches": ["image", "keyword"], "rrf_k": 60},
                         activated_at=datetime.now(UTC),
@@ -214,6 +240,80 @@ class Publisher:
         finally:
             source.client.close()
             driver.close()
+
+    def prepare_open(self, active, records, index, payloads, driver, generation):
+        gs = GraphSettings()
+        graph_config = {"dataset_id": generation}
+        from image_search.adapters.qdrant.vectors import read_metadata, save_metadata
+        from image_search.files import read_json
+        from image_search.graph.activation import combine
+
+        previous_open = None
+        registry_collection = active["graph_config"].get("registry_collection")
+        if registry_collection:
+            previous_open = read_metadata(self.client, registry_collection)["artifact"]
+        path = (
+            self.settings.storage_root
+            / "imports"
+            / str(self.root["id"])
+            / "offline"
+            / "normalized.json"
+        )
+        incoming = read_json(path) if path.exists() else None
+        combined = combine(previous_open, incoming, records)
+        if combined["entities"]:
+            from image_search.adapters.neo4j.open_graph import OpenGraphStore
+            from image_search.embedding.settings import EmbeddingSettings
+            from image_search.embedding.siglip2 import Siglip2Embedding
+            from image_search.graph.offline.publish import stage as stage_open
+
+            encoder = Siglip2Embedding(
+                EmbeddingSettings(),
+                collection=generation,
+                qdrant_timeout=self.settings.qdrant_write_timeout,
+            )
+
+            def embedding_progress(value):
+                with self.engine.begin() as conn:
+                    result = conn.scalar(
+                        sa.select(jobs.c.result)
+                        .where(jobs.c.id == self.root["id"])
+                        .with_for_update()
+                    )
+                    conn.execute(
+                        jobs.update()
+                        .where(jobs.c.id == self.root["id"])
+                        .values(
+                            result={**result, "registry_embedding": value}, updated_at=sa.func.now()
+                        )
+                    )
+
+            encoder.embedding_progress = embedding_progress
+            try:
+                serving = stage_open(
+                    combined,
+                    encoder,
+                    driver,
+                    gs.database,
+                    vector_sources=(incoming or {}).get("registry_sources", [])
+                    + ([registry_collection] if registry_collection else []),
+                )
+            finally:
+                encoder.vector_store.client.close()
+            collection = serving["registry_collection"]
+            meta = read_metadata(self.client, collection)
+            meta["search_metadata_sha256"] = index["search_metadata_sha256"]
+            save_metadata(self.client, collection, meta)
+            graph_config.update(
+                open_generation=combined["generation"],
+                registry_collection=collection,
+                open_hash=combined["generation"],
+            )
+            serving_settings = gs.model_copy(update=graph_config | {"dataset_id": generation})
+            adapter = OpenGraphStore(driver, serving_settings, index["search_metadata_sha256"])
+            adapter.validate(index, payloads)
+            adapter.validate_open(self.client)
+        return graph_config
 
     def finish_items(self):
         with self.engine.begin() as conn:

@@ -1,6 +1,7 @@
 """Small candidate contexts for Luna; uncertain cases stay separate."""
 
 import json
+import time
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
@@ -61,12 +62,38 @@ def vector_candidates(artifact, client, collection):
     return result
 
 
-def resolve(artifact, candidate_rows, output, settings, max_requests):
-    if settings.base_url.rstrip("/") != "https://api.shopaikey.com/v1":
-        raise ValueError("Endpoint không đúng ShopAIKey")
+def resolve(
+    artifact,
+    candidate_rows,
+    output,
+    settings,
+    max_requests=None,
+    should_stop=None,
+    on_progress=None,
+):
+    settings.validate_endpoint()
     output = Path(output)
     decisions = {"entities": {}, "relations": {}, "definitions": {}}
     calls = 0
+    stats = {
+        "requests": 0,
+        "api_errors": 0,
+        "consecutive_api_errors": 0,
+        "completed": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "retry_seconds": 0,
+    }
+
+    def report():
+        atomic_json(output / "progress.json", stats)
+        if on_progress:
+            on_progress(dict(stats))
+
+    def check():
+        if should_stop and should_stop():
+            raise ValueError("admin_control")
+
     with httpx.Client(
         base_url=settings.base_url.rstrip("/") + "/",
         headers={"Authorization": "Bearer " + settings.api_key.get_secret_value()},
@@ -77,6 +104,7 @@ def resolve(artifact, candidate_rows, output, settings, max_requests):
             registry = {r["id"]: r for r in artifact[kind]}
             # Choose only an earlier ID, so decisions cannot form cycles/chains needing reversal.
             for key, row in sorted(registry.items()):
+                check()
                 ids = sorted(
                     {
                         r["candidate"]
@@ -129,7 +157,7 @@ def resolve(artifact, candidate_rows, output, settings, max_requests):
                         {"role": "system", "content": PROMPT},
                         {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
                     ],
-                    "max_tokens": settings.max_tokens,
+                    **settings.request_options(),
                     "stream": False,
                     "response_format": {
                         "type": "json_schema",
@@ -144,17 +172,49 @@ def resolve(artifact, candidate_rows, output, settings, max_requests):
                 if path.exists():
                     saved = read_json(path)
                 else:
-                    if calls >= max_requests:
-                        raise ValueError("Đạt giới hạn request chuẩn hóa; có thể chạy tiếp")
-                    calls += 1
-                    response = client.post("chat/completions", json=body)
-                    if response.status_code != 200:
-                        raise ValueError(f"Normalization HTTP {response.status_code}")
-                    raw = response.json()
-                    atomic_json(
-                        output / "attempts" / f"{digest(body)}.json",
-                        {"request": body, "raw_response": raw},
-                    )
+                    for attempt in range(10):
+                        check()
+                        if max_requests is not None and calls >= max_requests:
+                            raise ValueError("request_budget_reached")
+                        calls += 1
+                        stats["requests"] = calls
+                        report()
+                        response = None
+                        try:
+                            response = client.post("chat/completions", json=body)
+                        except httpx.HTTPError:
+                            pass
+                        if response is not None and response.status_code == 200:
+                            raw = response.json()
+                            stats["consecutive_api_errors"] = 0
+                            usage = raw.get("usage", {})
+                            stats["input_tokens"] += usage.get("prompt_tokens", 0)
+                            stats["output_tokens"] += usage.get("completion_tokens", 0)
+                            atomic_json(
+                                output / "attempts" / f"{digest(body)}-{time.time_ns()}.json",
+                                {"request": body, "raw_response": raw},
+                            )
+                            break
+                        stats["api_errors"] += 1
+                        stats["consecutive_api_errors"] += 1
+                        atomic_json(
+                            output / "attempts" / f"{digest(body)}-{time.time_ns()}.json",
+                            {
+                                "request": body,
+                                "status": response.status_code if response is not None else None,
+                            },
+                        )
+                        report()
+                        if stats["consecutive_api_errors"] >= 10:
+                            raise ValueError("consecutive_api_errors")
+                        stats["retry_seconds"] = 2 ** (attempt + 1)
+                        report()
+                        for _ in range(stats["retry_seconds"]):
+                            check()
+                            time.sleep(1)
+                        stats["retry_seconds"] = 0
+                    else:
+                        raise ValueError("batch_retry_limit")
                     choice = raw["choices"][0]
                     if choice["finish_reason"] != "stop":
                         raise ValueError("Normalization output chưa hoàn tất")
@@ -163,6 +223,8 @@ def resolve(artifact, candidate_rows, output, settings, max_requests):
                         raise ValueError("Normalization chọn ID ngoài candidates")
                     saved = parsed.model_dump()
                     atomic_json(path, saved)
+                stats["completed"] += 1
+                report()
                 parsed = Decision.model_validate(saved)
                 if parsed.match_id is not None:
                     if parsed.match_id not in ids:

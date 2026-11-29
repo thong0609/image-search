@@ -1,6 +1,6 @@
 """Admin CSV upload, validation preview and durable import progress."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -49,10 +49,22 @@ async def submit(
     file: Annotated[UploadFile, File()],
     collection_id: Annotated[UUID, Form()],
     idempotency_key: Annotated[str, Header(min_length=1, max_length=128)],
+    group_id: Annotated[UUID | None, Form()] = None,
+    graph_enabled: Annotated[bool, Form()] = False,
+    graph_workers: Annotated[int, Form(ge=1, le=32)] = 16,
 ):
     try:
         root = Imports(request.app.state.auth.engine).submit(
-            await csv_bytes(file), collection_id, admin["id"], idempotency_key
+            await csv_bytes(file),
+            collection_id,
+            admin["id"],
+            idempotency_key,
+            graph={
+                "enabled": graph_enabled,
+                "workers": graph_workers,
+                "filename": file.filename or "data.csv",
+            },
+            group_id=group_id,
         )
     except ValueError as error:
         fail("INVALID_MANIFEST", str(error), 422)
@@ -109,3 +121,88 @@ def errors(root: UUID, request: Request, admin: Admin):
         media_type="text/csv",
         headers={"Content-Disposition": 'attachment; filename="import-errors.csv"'},
     )
+
+
+class Control(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: str = Field(pattern="^(pause|resume|resume_only|publish|cancel)$")
+
+
+@router.post("/{root}/control", status_code=202)
+def control(root: UUID, body: Control, request: Request, admin: Admin):
+    service = Imports(request.app.state.auth.engine)
+    service.control(root, body.action)
+    return service.report(root)
+
+
+@router.get("/{root}/graph-results")
+def graph_results(
+    root: UUID,
+    request: Request,
+    admin: Admin,
+    offset: int = 0,
+    phase: Literal["extraction", "normalization"] = "extraction",
+):
+    from image_search.files import read_json
+
+    Imports(request.app.state.auth.engine).report(root)
+    if offset < 0:
+        fail("INVALID_OFFSET", "offset phải >=0.", 422)
+    base = request.app.state.auth.settings.storage_root / "imports" / str(root) / "offline"
+    if phase == "extraction":
+        folder = base / "stream-extract" / "responses"
+        if not folder.exists():
+            folder = base / "extract" / "responses"
+        paths = sorted(folder.glob("*.json"))
+    else:
+        paths = sorted((base / "canonical").glob("*/attempts/*.json"))
+        if not paths:
+            paths = sorted((base / "resolve" / "attempts").glob("*.json"))
+    raw = [read_json(p) for p in paths[offset : offset + 10]]
+    rows = (
+        [{"input": r["input"], "output": r["output"], "usage": r.get("usage", {})} for r in raw]
+        if phase == "extraction"
+        else [
+            {
+                "input": r.get("request", {}).get("messages"),
+                "output": r.get("raw_response", {}).get("choices"),
+                "status": r.get("status", 200),
+                "usage": r.get("raw_response", {}).get("usage", {}),
+            }
+            for r in raw
+        ]
+    )
+    return {
+        "total_batches": len(paths),
+        "offset": offset,
+        "items": rows,
+    }
+
+
+@router.get("/batches/recent")
+def recent_batches(request: Request, admin: Admin):
+    from image_search.ingestion.tracking import BatchTracking
+
+    return {"items": BatchTracking(request.app.state.auth.engine).recent()}
+
+
+@router.get("/batches/{batch}")
+def batch_report(
+    batch: UUID,
+    request: Request,
+    admin: Admin,
+    offset: int = 0,
+    status: Literal["all", "failed", "running", "pending", "skipped", "succeeded"] = "failed",
+):
+    from image_search.ingestion.tracking import BatchTracking
+
+    if offset < 0:
+        fail("INVALID_OFFSET", "offset phải >=0.", 422)
+    return BatchTracking(request.app.state.auth.engine).report(batch, status, offset)
+
+
+@router.post("/batches/{batch}/control", status_code=202)
+def batch_control(batch: UUID, body: Control, request: Request, admin: Admin):
+    from image_search.ingestion.tracking import BatchTracking
+
+    return BatchTracking(request.app.state.auth.engine).control(batch, body.action)

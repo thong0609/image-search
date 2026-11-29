@@ -86,7 +86,7 @@ def test_checkpoint_reuses_success_and_retries_http_error(response, tmp_path):
         )
 
     client = httpx.Client(
-        transport=httpx.MockTransport(handler), base_url="https://api.shopaikey.com/v1/"
+        transport=httpx.MockTransport(handler), base_url="https://api.openai.com/v1/"
     )
     settings = Settings(_env_file=None, api_key="test", retries=1)
     with (
@@ -97,7 +97,7 @@ def test_checkpoint_reuses_success_and_retries_http_error(response, tmp_path):
     assert len(calls) == 2
     assert results[0]["output"] == response["output"]
     client = httpx.Client(
-        transport=httpx.MockTransport(handler), base_url="https://api.shopaikey.com/v1/"
+        transport=httpx.MockTransport(handler), base_url="https://api.openai.com/v1/"
     )
     with patch("image_search.graph.offline.extract.httpx.Client", return_value=client):
         run([response["input"]], tmp_path, settings, 1)
@@ -161,7 +161,7 @@ def test_parallel_circuit_breaker_stops_after_ten_errors(response, tmp_path):
         return httpx.Response(503)
 
     client = httpx.Client(
-        transport=httpx.MockTransport(handler), base_url="https://api.shopaikey.com/v1/"
+        transport=httpx.MockTransport(handler), base_url="https://api.openai.com/v1/"
     )
     settings = Settings(_env_file=None, api_key="test")
     # 1 worker makes the exact stop point deterministic; retries have no real waiting here.
@@ -210,7 +210,7 @@ def test_parallel_success_resets_error_streak_and_counts_invalid_output_tokens(r
         )
 
     client = httpx.Client(
-        transport=httpx.MockTransport(handler), base_url="https://api.shopaikey.com/v1/"
+        transport=httpx.MockTransport(handler), base_url="https://api.openai.com/v1/"
     )
     with (
         patch("image_search.graph.offline.parallel.httpx.Client", return_value=client),
@@ -258,7 +258,7 @@ def test_parallel_workers_are_bounded_and_each_record_is_saved(response, tmp_pat
         group["records"][0]["record_id"] = str(i)
         groups.append(group)
     client = httpx.Client(
-        transport=httpx.MockTransport(handler), base_url="https://api.shopaikey.com/v1/"
+        transport=httpx.MockTransport(handler), base_url="https://api.openai.com/v1/"
     )
     with patch("image_search.graph.offline.parallel.httpx.Client", return_value=client):
         result = run_parallel(
@@ -268,3 +268,140 @@ def test_parallel_workers_are_bounded_and_each_record_is_saved(response, tmp_pat
     assert result["state"] == "completed"
     assert result["requests"] == 12
     assert len(read_json(tmp_path / "extractions.json")) == 12
+
+
+def test_normalization_retries_and_resumes_decision_checkpoints(response, tmp_path):
+    from image_search.graph.offline.resolve import resolve
+
+    artifact = build([response])
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(503)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {
+                            "content": json.dumps(
+                                {"match_id": None, "definition": "Quan hệ được metadata xác nhận."}
+                            )
+                        },
+                    }
+                ]
+            },
+        )
+
+    settings = Settings(_env_file=None, api_key="test")
+
+    def client():
+        return httpx.Client(
+            transport=httpx.MockTransport(handler), base_url="https://api.openai.com/v1/"
+        )
+
+    updates = []
+    with (
+        patch("image_search.graph.offline.resolve.httpx.Client", return_value=client()),
+        patch("image_search.graph.offline.resolve.time.sleep"),
+    ):
+        decisions = resolve(artifact, [], tmp_path, settings, 10, on_progress=updates.append)
+    assert len(calls) == 3
+    assert len(decisions["definitions"]) == 2
+    assert updates[-1]["api_errors"] == 1
+    with patch("image_search.graph.offline.resolve.httpx.Client", return_value=client()):
+        assert resolve(artifact, [], tmp_path, settings, 10) == decisions
+    assert len(calls) == 3
+
+
+def test_admin_pause_prevents_first_parallel_request(response, tmp_path):
+    from image_search.graph.offline.parallel import run_parallel
+
+    with patch("image_search.graph.offline.parallel.httpx.Client") as client:
+        result = run_parallel(
+            [response["input"]],
+            tmp_path,
+            Settings(_env_file=None, api_key="test"),
+            10,
+            should_stop=lambda: True,
+        )
+    assert result["state"] == "paused"
+    assert result["requests"] == 0
+    client.return_value.__enter__.return_value.post.assert_not_called()
+
+
+def test_offline_uses_openai_key_and_endpoint_independent_of_old_provider(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "official-test-key")
+    monkeypatch.setenv("SHOPAIKEY_API_KEY", "old-provider-key")
+    settings = Settings(_env_file=None)
+    assert settings.base_url == "https://api.openai.com/v1"
+    assert settings.api_key.get_secret_value() == "official-test-key"
+    assert settings.model == "gpt-6-luna"
+    assert settings.request_options()["reasoning_effort"] == "low"
+    settings.validate_endpoint()
+    with pytest.raises(ValueError):
+        Settings(
+            _env_file=None, api_key="test", base_url="https://api.shopaikey.com/v1"
+        ).validate_endpoint()
+
+
+def test_unlimited_tracker_does_not_pause_at_old_request_threshold(tmp_path):
+    from image_search.graph.offline.parallel import Tracker
+
+    tracker = Tracker([], tmp_path, workers=16, max_requests=None)
+    tracker.data["requests"] = 1000
+    assert tracker.reserve("next-batch") is True
+    assert tracker.data["requests"] == 1001
+    assert not tracker.stop.is_set()
+
+
+def test_parallel_resume_preserves_usage_errors_and_unique_completed_records(response, tmp_path):
+    from image_search.graph.offline.parallel import run_parallel
+
+    calls = []
+    updates = []
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(503)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {"content": json.dumps(response["output"])},
+                    }
+                ],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5},
+            },
+        )
+
+    settings = Settings(_env_file=None, api_key="test")
+    for _ in range(2):
+        client = httpx.Client(
+            transport=httpx.MockTransport(handler), base_url="https://api.openai.com/v1/"
+        )
+        with patch("image_search.graph.offline.parallel.httpx.Client", return_value=client):
+            result = run_parallel(
+                [response["input"]],
+                tmp_path,
+                settings,
+                workers=1,
+                backoff=0.001,
+                on_progress=updates.append,
+            )
+        assert result["completed_records"] == len(response["input"]["records"])
+        assert result["total_batches"] == 1
+        assert result["failed_batches"] == 0
+        assert result["requests"] == 2
+        assert result["api_errors"] == 1
+        assert result["input_tokens"] == 10
+        assert result["output_tokens"] == 5
+    assert len(calls) == 2
+    assert any(r["retry_waiting"] == 1 for r in updates)
+    assert updates[-1]["in_flight"] == updates[-1]["retry_waiting"] == 0

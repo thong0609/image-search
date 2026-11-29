@@ -53,7 +53,8 @@ def add(service, email="user@example.com", role="user"):
     return service.create_user(email, "Test", PASSWORD, role)
 
 
-def test_csv_publisher_switches_only_after_graph_ready(accounts, monkeypatch):
+@pytest.mark.parametrize("open_facts", [False, True])
+def test_csv_publisher_switches_only_after_graph_ready(accounts, monkeypatch, tmp_path, open_facts):
     import numpy as np
     from qdrant_client import QdrantClient, models
 
@@ -67,6 +68,7 @@ def test_csv_publisher_switches_only_after_graph_ready(accounts, monkeypatch):
     from image_search.retrieval.catalog import Catalog
 
     service, settings = accounts
+    settings.storage_root = tmp_path
     client = QdrantClient(":memory:")
     record = {
         "record_id": "csv-1",
@@ -188,6 +190,53 @@ def test_csv_publisher_switches_only_after_graph_ready(accounts, monkeypatch):
             )
         ],
     )
+    if open_facts:
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        from image_search.adapters.qdrant.vectors import save_metadata
+        from image_search.files import write_json
+        from image_search.graph.offline.registry import build
+
+        artifact = build(
+            [
+                {
+                    "input": {"entity_id": "B", "records": [new]},
+                    "output": {
+                        "records": [
+                            {"record_id": "import-new", "triples": [["Place B", "HAS_COLOR", "Đỏ"]]}
+                        ]
+                    },
+                }
+            ]
+        )
+        write_json(
+            settings.storage_root / "imports" / str(root_id) / "offline" / "normalized.json",
+            artifact,
+        )
+        encoder = SimpleNamespace(vector_store=SimpleNamespace(client=Mock()))
+        monkeypatch.setattr(
+            "image_search.embedding.siglip2.Siglip2Embedding", lambda *a, **k: encoder
+        )
+
+        def stage(artifact, encoder, driver, database, **kwargs):
+            collection = "registry_" + artifact["generation"]
+            save_metadata(client, collection, {"artifact": artifact})
+            return {"registry_collection": collection}
+
+        monkeypatch.setattr("image_search.graph.offline.publish.stage", stage)
+
+        class OpenGraph:
+            def __init__(self, *args):
+                pass
+
+            def validate(self, *args):
+                pass
+
+            def validate_open(self, client):
+                pass
+
+        monkeypatch.setattr("image_search.adapters.neo4j.open_graph.OpenGraphStore", OpenGraph)
     publisher = Publisher(service.engine, client, settings, {"id": root_id})
     with pytest.raises(ConnectionError):
         publisher.publish("stage")
@@ -195,6 +244,13 @@ def test_csv_publisher_switches_only_after_graph_ready(accounts, monkeypatch):
     Graph.broken = False
     publisher.publish("stage")
     assert library.visible() == {"old", "new"}
+    if open_facts:
+        with service.engine.connect() as conn:
+            graph_config = conn.scalar(
+                sa.select(search_configs.c.graph_config).where(search_configs.c.status == "active")
+            )
+        assert graph_config["open_generation"]
+        assert graph_config["registry_collection"].startswith("registry_")
     assert Imports(service.engine).report(root_id)["counts"] == {"succeeded": 1}
     publisher.publish("stage")  # crash after commit is safe to replay
     client.close()
