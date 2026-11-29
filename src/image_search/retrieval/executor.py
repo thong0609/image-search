@@ -110,6 +110,7 @@ class PlanExecutor:
             method,
             self.settings.top_k,
             entity_ids=None if scope is None else self.graph.source_ids(scope),
+            apply_filters=False,
         )
         links = self.graph.entity_links({r["image_id"] for r in found})
         ranked = {}
@@ -209,6 +210,10 @@ class PlanExecutor:
 
     def select_scope(self, step, resolved, states, vectors, method):
         """Entity của bước; None khi bước không giới hạn nơi chứa."""
+        if step.graph_pattern is not None:
+            if not hasattr(self.graph, "select_pattern"):
+                raise ValueError("Graph hiện tại không hỗ trợ open pattern")
+            return self.graph.select_pattern(step.graph_pattern)
         failed = next(
             (
                 states.get(p, "unsupported_graph_relation")
@@ -271,13 +276,13 @@ class PlanExecutor:
         target_of = {s.id: s.target_id for s in plan.steps}
         for step in plan.steps:
             selection = self.select_scope(step, resolved, states, vectors, method)
-            visual = selection is not None and "method" in selection
+            visual = selection is not None and selection.get("method") == "visual_bridge"
             if visual or guessed & set(step.depends_on):
                 guessed.add(step.id)
             if step.action == "resolve_entity":
                 resolved[step.id] = set(selection["entity_ids"])
                 states[step.id] = selection["status"]
-            if step.action == "resolve_entity" or visual:
+            if step.action == "resolve_entity" or visual or step.graph_pattern:
                 graph = step.graph.model_dump() if step.graph else None
                 trace.append({"step_id": step.id, **selection, "graph": graph})
             if step.action == "resolve_entity":

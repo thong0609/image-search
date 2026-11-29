@@ -1,5 +1,6 @@
 """Tìm ảnh cho giao diện: giữ engine/encoder dùng chung, phục vụ ảnh trong corpus."""
 
+import copy
 import logging
 import os
 import tempfile
@@ -10,8 +11,10 @@ from threading import Lock
 from PIL import Image, ImageOps
 
 from image_search.planner.cache import PlanCache, normalize_query
+from image_search.planner.heuristic import Decision, HeuristicPlanner
 from image_search.planner.schemas import QueryPlan
 from image_search.planner.settings import PlannerSettings
+from image_search.timing import profile_result, span, timed
 
 THUMBNAIL_SIZE = (640, 480)
 
@@ -24,30 +27,141 @@ class SearchService:
         self.engine = None
         self.encoder = None
         self.images = {}
+        self.library = None
+        self.index = None
+        self.loaded_graph_config = None
+        self.loaded_config_id = None
+        self.background_preparation = False
+        self.refresh_requested = None
+        self.local_planner = HeuristicPlanner()
         self.plans = PlanCache(PlannerSettings().cache_size)
 
-    def load(self, needs_encoder=True):
+    def load(self, needs_encoder=True, *, refresh=False):
         from image_search.embedding.settings import EmbeddingSettings
         from image_search.embedding.siglip2 import Siglip2Embedding
         from image_search.retrieval.runtime import load_engine
         from image_search.retrieval.settings import RetrievalSettings
 
         embedding = EmbeddingSettings()
-        if self.engine is None:
-            engine, corpus, _ = load_engine(embedding, RetrievalSettings())
-            self.engine = engine
-            self.images = {r["image_id"]: Path(r["local_path"]) for r in corpus["images"]}
-        if needs_encoder and self.encoder is None:
-            self.encoder = Siglip2Embedding(embedding)
+        retrieval = RetrievalSettings()
+        graph_settings = None
+        active = None
+        if self.library is not None:
+            from image_search.graph.settings import GraphSettings
 
-    def plan(self, text):
+            with self.library.engine.connect() as conn:
+                active = self.library.active_config(conn)
+            if (
+                self.background_preparation
+                and not refresh
+                and (self.engine is None or self.loaded_config_id != active["id"])
+            ):
+                if self.refresh_requested:
+                    self.refresh_requested()
+                raise ValueError("Phiên bản mới đang được chuẩn bị ở nền")
+            collection = active["vector_index"].get("collection", retrieval.qdrant_collection)
+            retrieval = retrieval.model_copy(update={"qdrant_collection": collection})
+            graph_settings = GraphSettings().model_copy(
+                update={
+                    "open_generation": active["graph_config"].get("open_generation"),
+                    "registry_collection": active["graph_config"].get("registry_collection"),
+                    "open_hash": active["graph_config"].get("open_hash"),
+                    "dataset_id": active["graph_config"].get(
+                        "dataset_id", GraphSettings().dataset_id
+                    ),
+                }
+            )
+            if self.engine is not None and (
+                self.engine.vector_store.collection != collection
+                or self.loaded_graph_config != active["graph_config"]
+                or self.loaded_config_id != active["id"]
+            ):
+                if self.background_preparation and not refresh:
+                    if self.refresh_requested:
+                        self.refresh_requested()
+                    raise ValueError("Phiên bản mới đang được chuẩn bị ở nền")
+                self.engine.vector_store.client.close()
+                self.engine.graph_store.driver.close()
+                self.engine = None
+        if self.engine is None:
+            engine, corpus, index = load_engine(embedding, retrieval, graph_settings=graph_settings)
+            self.engine = engine
+            self.loaded_graph_config = active["graph_config"] if active else None
+            self.index = index
+            self.loaded_config_id = active["id"] if active else None
+            if self.encoder is not None:
+                old = self.encoder.index
+                keys = ("model", "revision", "preprocessing", "libraries")
+                compatible = (
+                    all(old["config"].get(k) == index["config"].get(k) for k in keys)
+                    and old["processor_sha256"] == index["processor_sha256"]
+                    and old["shape"][1] == index["shape"][1]
+                )
+                self.encoder.vector_store.client.close()
+                if compatible:
+                    self.encoder.index = index
+                    self.encoder.corpus = corpus
+                    self.encoder.vector_store = engine.vector_store
+                else:
+                    self.encoder = None
+            self.local_planner = HeuristicPlanner(
+                getattr(engine.graph_store, "planner_entities", ())
+            )
+            self.images = {r["image_id"]: Path(r["local_path"]) for r in corpus["images"]}
+        if self.library is not None:
+            self.library.validate_index(self.index)
+        if needs_encoder and self.encoder is None:
+            self.encoder = Siglip2Embedding(embedding, collection=retrieval.qdrant_collection)
+
+    def snapshot_changed(self):
+        if self.library is None or self.loaded_config_id is None:
+            return False
+        with self.library.engine.connect() as conn:
+            return self.library.active_config(conn)["id"] != self.loaded_config_id
+
+    def prepare(self):
+        """Load corpus/BM25/graph/model and warm inference before accepting searches."""
+        with self.lock:
+            self.load(refresh=True)
+            vectors, _ = self.encoder.encode_texts(["ảnh"])
+            self.engine.search("ảnh", vectors[0], "hybrid", 1)
+
+    def local_plan(self, text):
+        if PlannerSettings().local_mode == "off":
+            return Decision(None, "disabled")
+        # Refresh active snapshot before using its names. No per-query graph name lookup.
+        with self.lock:
+            self.load(False)
+            return self.local_planner.decide(text)
+
+    @timed("planner_ms")
+    def plan(self, text, diagnostics=None):
         """(Kế hoạch hoặc None nếu planner không dùng được, có lấy từ cache không)."""
         from image_search.planner.router import PROMPT, make_client, route_query
 
         settings = PlannerSettings()
+        with self.lock:
+            self.load(False)
+            open_graph = (
+                self.engine.graph_store
+                if self.engine is not None
+                and getattr(self.engine.graph_store, "open_graph_enabled", False) is True
+                else None
+            )
+        decision = self.local_plan(text)
+        if diagnostics is not None:
+            diagnostics.update(decision.metadata())
+        if decision.plan is not None and not (
+            open_graph and any(s.action == "resolve_entity" or s.graph for s in decision.plan.steps)
+        ):
+            return decision.plan, False
 
         def create():
             with make_client(settings) as client:
+                if open_graph is not None:
+                    from image_search.planner.open_graph import route_open
+
+                    return route_open(text, open_graph, settings, client)
                 result = route_query(text, settings, client)
             if result["status"] != "ok":
                 logging.getLogger(__name__).warning("Planner error: %s", result["error_code"])
@@ -55,29 +169,84 @@ class SearchService:
             return QueryPlan.model_validate(result["plan"])
 
         # Đổi prompt/model/mức suy luận thì kế hoạch cũ không được dùng lại.
-        key = (normalize_query(text), PROMPT, settings.model, settings.reasoning_effort)
+        from image_search.planner.open_graph import PROMPT as OPEN_PROMPT
+
+        key = (
+            normalize_query(text),
+            OPEN_PROMPT if open_graph else PROMPT,
+            settings.model,
+            settings.reasoning_effort,
+            open_graph.graph_hash if open_graph else None,
+        )
         try:
             return self.plans.get_or_create(key, create)
         except ValueError as error:
             logging.getLogger(__name__).warning("Planner unavailable: %s", type(error).__name__)
+            if open_graph is not None:
+                raise
             return None, False
 
-    def retrieve(self, text, plan, method="hybrid"):
+    def retrieve(self, text, plan, method="hybrid", filters=None):
         from image_search.retrieval.listing import search_list
 
+        waiting = time.perf_counter()
         with self.lock:
+            wait_ms = (time.perf_counter() - waiting) * 1000
+            prepared = time.perf_counter()
             self.load(method != "keyword")
-            return search_list(self.engine, self.encoder, text, plan, method)
+            engine = copy.copy(self.engine)
+            if self.library is not None:
+                engine.visible_images = self.library.visible()
+            if filters:
+                engine.filtered_images = self.matching_images(filters)
+            prepare_ms = (time.perf_counter() - prepared) * 1000
+            result = search_list(engine, self.encoder, text, plan, method)
+            result["timing_ms"].update(queue=wait_ms, preparation=prepare_ms)
+            return result
 
     def records_for(self, image_id, scope):
         """Record thuộc nơi chứa; ảnh từ câu tìm chung có thể nằm ngoài phạm vi đó."""
         records = self.engine.catalog.records[image_id]
         return [r for r in records if r["entity_id"] in scope] or records
 
-    def search(self, text):
+    def matching_images(self, filters):
+        allowed = (
+            self.library.visible(filters["collection_ids"])
+            if self.library and filters.get("collection_ids")
+            else set(self.images)
+        )
+        result = set()
+        for iid in allowed:
+            rows = self.engine.catalog.records.get(iid, [])
+            if not rows:
+                continue
+            row = rows[0]
+            width, height = row.get("actual_width"), row.get("actual_height")
+            if filters.get("min_width") and (not width or width < filters["min_width"]):
+                continue
+            if filters.get("min_height") and (not height or height < filters["min_height"]):
+                continue
+            orientation = filters.get("orientation")
+            if orientation:
+                if not width or not height:
+                    continue
+                actual = (
+                    "landscape" if width > height else "portrait" if height > width else "square"
+                )
+                if actual != orientation:
+                    continue
+            result.add(iid)
+        return result
+
+    @profile_result
+    def search(self, text, filters=None):
         started = time.perf_counter()
-        plan, cached = self.plan(text)
-        result = self.retrieve(text, plan)
+        planner = {}
+        with span("plan_total_ms"):
+            plan, cached = self.plan(text, diagnostics=planner)
+        result = (
+            self.retrieve(text, plan, filters=filters) if filters else self.retrieve(text, plan)
+        )
         groups = []
         for group in result["groups"]:
             scope = set(group.get("entity_scope") or [])
@@ -87,6 +256,7 @@ class SearchService:
                 items.append(
                     {
                         "id": row["image_id"],
+                        "record_id": record.get("record_id"),
                         "title": record["entity_name"],
                         "caption": record.get("mo_ta") or "",
                         "width": record.get("actual_width"),
@@ -108,11 +278,15 @@ class SearchService:
             "question": result.get("question"),
             "planned": plan is not None,
             "plan_cached": cached,
+            "planner": {**planner, "cached": cached},
+            "timing_ms": result.get("timing_ms", {}),
             "groups": groups,
             "took_ms": (time.perf_counter() - started) * 1000,
         }
 
     def image_path(self, image_id):
+        if self.library is not None:
+            self.library.require_visible(image_id)
         path = self.images.get(image_id)
         return path if path is not None and path.is_file() else None
 

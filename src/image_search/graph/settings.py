@@ -11,6 +11,9 @@ class GraphSettings(BaseSettings):
     username: str = "neo4j"
     password: SecretStr
     database: str = "neo4j"
+    open_generation: str | None = None
+    registry_collection: str | None = None
+    open_hash: str | None = None
     dataset_id: str = Field(default="image-search", min_length=1)
     timeout: float = Field(default=10, gt=0)
     batch_size: int = Field(default=200, ge=1, le=1000)

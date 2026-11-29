@@ -9,8 +9,23 @@ export class ApiError extends Error {
   }
 }
 
+let accessToken: string | null = null;
+let searchOwner: string | null = null;
+export function getSearchOwner() {
+  return (searchOwner ??= crypto.randomUUID().replaceAll("-", ""));
+}
+export function resetSearchOwner() {
+  searchOwner = null;
+}
+export function setAccessToken(value: string | null) {
+  accessToken = value;
+}
+
 type ApiPath = `/v1/${string}` | `/health/${string}`;
-type RequestOptions = Omit<RequestInit, "body"> & { json?: unknown };
+type RequestOptions = Omit<RequestInit, "body"> & {
+  json?: unknown;
+  form?: FormData;
+};
 
 export async function apiRequest<T>(
   path: ApiPath,
@@ -25,14 +40,15 @@ export async function apiRequest<T>(
   ) {
     throw new Error("Invalid API path");
   }
-  const { json, ...init } = options;
+  const { json, form, ...init } = options;
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
+  if (accessToken) headers.set("Authorization", `Bearer ${accessToken}`);
   if (json !== undefined) headers.set("Content-Type", "application/json");
   const response = await fetch(path, {
     ...init,
     headers,
-    body: json === undefined ? undefined : JSON.stringify(json),
+    body: form ?? (json === undefined ? undefined : JSON.stringify(json)),
     credentials: "same-origin",
     cache: "no-store",
   });
@@ -43,6 +59,53 @@ export async function apiRequest<T>(
       : contentType.includes("application/json")
         ? await response.json()
         : undefined;
-  if (!response.ok) throw new ApiError(response.status, body);
+  if (!response.ok) {
+    const code = (body as { error?: { code?: string } })?.error?.code;
+    if (code === "ACCESS_TOKEN_EXPIRED" && !path.startsWith("/v1/auth/")) {
+      const { refreshAccess } = await import("@/features/auth/auth-provider");
+      await refreshAccess();
+      const retried = await fetch(path, {
+        ...init,
+        headers: {
+          ...Object.fromEntries(headers),
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: form ?? (json === undefined ? undefined : JSON.stringify(json)),
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const result = await retried.json();
+      if (!retried.ok) throw new ApiError(retried.status, result);
+      return result as T;
+    }
+    throw new ApiError(response.status, body);
+  }
   return body as T;
+}
+
+export async function mediaRequest(
+  path: `/v1/${string}`,
+  method = "GET",
+): Promise<Blob> {
+  const response = await fetch(path, {
+    method,
+    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {},
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    const body = await response.json();
+    if (body?.error?.code === "ACCESS_TOKEN_EXPIRED") {
+      const { refreshAccess } = await import("@/features/auth/auth-provider");
+      await refreshAccess();
+      const retried = await fetch(path, {
+        method,
+        headers: { Authorization: `Bearer ${accessToken}` },
+        cache: "no-store",
+      });
+      if (!retried.ok) throw new ApiError(retried.status, await retried.json());
+      return retried.blob();
+    }
+    throw new ApiError(response.status, body);
+  }
+  return response.blob();
 }

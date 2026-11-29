@@ -115,7 +115,9 @@ def test_full_baseline_with_local_tiny_model(tmp_path, monkeypatch):
     from qdrant_client import QdrantClient
 
     client = QdrantClient(":memory:")
-    monkeypatch.setattr("image_search.embedding.index.create_qdrant_client", lambda _: client)
+    monkeypatch.setattr(
+        "image_search.embedding.index.create_qdrant_client", lambda _, **kwargs: client
+    )
     monkeypatch.setattr(client, "close", lambda: None)
     collection = "fixture-images"
     build_index(manifest, collection, str(model_path), "0" * 40, batch_size=2, threads=1)
