@@ -129,3 +129,110 @@ def test_playground_can_use_heuristic_without_paid_client(tmp_path, monkeypatch,
     assert result["planner"]["route"] == "heuristic"
     assert result["planner"]["status"] == "ok"
     assert result["planner"]["input_tokens"] == 0
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Bạn tìm giúp một ảnh thuộc Gumac được không?",
+        "Có hình nào chụp Gumac không, gửi mình xem với.",
+        "Mình đang tìm tư liệu về Gumac, có ảnh nào trong kho không?",
+        "Mình muốn xem Gumac trông như thế nào qua ảnh.",
+        "Cần ảnh minh họa cho bài viết về Gumac.",
+        "Cho mình xem hình của Gumac nhé.",
+        "Cho toi xem hinh anh cua Gumac.",
+    ],
+)
+def test_request_wrappers_do_not_become_negation(planner, text):
+    plan = planner.decide(text).plan
+    assert plan is not None
+    assert plan.query_type == "single"
+    assert plan.steps[0].entity_mention == "Gumac"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Ảnh Gumac không có người",
+        "Ảnh Gumac chưa có người",
+        "Hồ Gươm không người",
+        "Gumac vắng người",
+        "vợ của Nam",
+        "quê Nam",
+        "nơi quay phim Kong ở Ninh Bình",
+        "công trình do kiến trúc sư thiết kế",
+        "ảnh công viên ở Hà Nội có mặt tiền đỏ",
+        "ảnh bên trong tòa nhà có mái đỏ ở Gumac",
+        "ảnh Gumac hoặc Canifa",
+        "ảnh Gumac với Canifa",
+        "ảnh Gumac không, gửi mình xem với",
+    ],
+)
+def test_short_queries_and_place_names_do_not_bypass_complexity(planner, text):
+    assert planner.decide(text).plan is None
+
+
+def test_visual_details_stay_in_search_text(planner):
+    text = "khu trưng bày tại Gumac"
+    step = planner.decide("Cần ảnh " + text).plan.steps[0]
+    assert step.entity_mention == "Gumac"
+    assert step.search_text == text
+    step = planner.decide("ảnh Gumac trong giai đoạn còn thi công").plan.steps[0]
+    assert "trong giai đoạn còn thi công" in step.search_text
+
+
+def test_unicode_punctuation_and_conjunctions_inside_names():
+    import unicodedata
+
+    planner = HeuristicPlanner(
+        [
+            {"entity_id": "a", "name": "Hội An, Quảng Nam"},
+            {"entity_id": "b", "name": "Mộ và khu lưu niệm Nguyễn Du"},
+        ]
+    )
+    query = unicodedata.normalize("NFD", "ẢNH   Hội An ,Quảng Nam")
+    plan = planner.decide(query).plan
+    assert plan.query_type == "single"
+    assert plan.steps[0].entity_mention == "Hội An, Quảng Nam"
+    plan = planner.decide("ảnh Mộ và khu lưu niệm Nguyễn Du và ảnh Hội An, Quảng Nam").plan
+    assert plan.query_type == "multi-target"
+    assert len(plan.steps) == 2
+
+
+def test_explicit_lists_keep_counts_and_scope(planner):
+    plan = planner.decide("Tìm giúp 2 ảnh cho mỗi mục, gồm Gumac; Canifa; Chợ A").plan
+    assert len(plan.steps) == 3
+    assert [s.count for s in plan.steps] == [2, 2, 2]
+    plan = planner.decide("Với Gumac, tìm một ảnh ban ngày và một ảnh ban đêm").plan
+    assert [s.entity_mention for s in plan.steps] == ["Gumac", "Gumac"]
+    assert [s.count for s in plan.steps] == [1, 1]
+
+
+def test_fuzzy_link_rejects_ambiguity_numbers_and_new_qualifiers():
+    planner = HeuristicPlanner(
+        [
+            {"entity_id": "a", "name": "Khu đô thị The Manor Central Park"},
+            {"entity_id": "b", "name": "Canifa 15 Cộng Hòa"},
+        ]
+    )
+    plan = planner.decide("ảnh Khu đô thị The Manor Centarl Park").plan
+    assert plan.steps[0].entity_mention == "Khu đô thị The Manor Central Park"
+    for text in [
+        "ảnh Khu đô thị The Manor Central Park không",
+        "ảnh Khu đô thị The Manor Central Park ở Hà Nội",
+        "ảnh Canifa 16 Cộng Hòa",
+    ]:
+        assert planner.decide(text).plan is None
+    ambiguous = HeuristicPlanner(
+        [
+            {"entity_id": "a", "name": "Khu đô thị The Manor Central Park"},
+            {"entity_id": "b", "name": "Khu đô thị The Manor Central Parks"},
+        ]
+    )
+    assert ambiguous.decide("ảnh Khu đô thị The Manor Centarl Park").plan is None
+
+
+def test_unknown_short_name_is_not_automatically_single(planner):
+    assert planner.decide("Nguyễn Văn A").plan is None
+    assert planner.decide("ảnh Hà Nội").plan is None
+    assert planner.decide("ảnh không gian bên trong công trình").plan.query_type == "single"

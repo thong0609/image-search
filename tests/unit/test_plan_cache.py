@@ -78,6 +78,7 @@ def test_concurrent_requests_share_one_call(outcome):
 
 
 def test_service_reuses_plan_until_prompt_or_model_changes(tmp_path, monkeypatch):
+    monkeypatch.setenv("IMAGE_SEARCH_PLANNER_LOCAL_MODE", "off")
     pytest.importorskip("openai")
     from image_search.planner import router
 
@@ -102,6 +103,7 @@ def test_service_reuses_plan_until_prompt_or_model_changes(tmp_path, monkeypatch
     monkeypatch.setattr(router, "make_client", MagicMock())
     monkeypatch.setattr(router, "route_query", route)
     service = SearchService(tmp_path)
+    service.load = Mock()
     assert service.plan("ảnh chợ")[1] is False
     assert service.plan(" ảnh  chợ? ")[1] is True
     assert route.call_count == 1

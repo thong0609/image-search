@@ -152,3 +152,69 @@ def test_open_planner_emits_one_step_and_checks_relations():
     client.responses.create.return_value.output_text = json.dumps(draft)
     with pytest.raises(ValueError, match="registry"):
         route_open("bên trong", graph, PlannerSettings(_env_file=None), client)
+
+
+def test_context_includes_connected_facts_and_is_bounded():
+    from image_search.planner.graph_context import context
+
+    artifact = build(
+        [
+            {
+                "input": {
+                    "entity_id": "A",
+                    "records": [{"record_id": "r", "entity_name": "Nơi A"}],
+                },
+                "output": {
+                    "records": [
+                        {
+                            "record_id": "r",
+                            "triples": [
+                                ["Cổng nơi A", "LOCATED_IN", "Nơi A"],
+                                ["Cổng nơi A", "HAS_COLOR", "Trắng"],
+                                ["Biển hiệu", "LOCATED_IN", "Cổng nơi A"],
+                                ["Biển hiệu", "HAS_COLOR", "Vàng"],
+                            ],
+                        }
+                    ]
+                },
+            }
+        ]
+    )
+    graph = SimpleNamespace(artifact=artifact, registry=artifact["relations"])
+    result = context("cổng trắng biển hiệu vàng", graph)
+    assert ["Cổng nơi A", "LOCATED_IN", "Nơi A"] in result["facts"]
+    assert ["Biển hiệu", "HAS_COLOR", "Vàng"] in result["facts"]
+    assert len(result["facts"]) <= 64
+    assert result == context("cổng trắng biển hiệu vàng", graph)
+
+
+@pytest.mark.parametrize("missing", [[], ["cổng màu trắng"]])
+def test_unresolved_scope_cannot_silently_become_plain_search(missing):
+    import json
+
+    from image_search.planner.open_graph import route_open
+    from image_search.planner.settings import PlannerSettings
+
+    graph = SimpleNamespace(
+        artifact={"entities": [], "relations": [], "facts": [], "sources": []}, registry=[]
+    )
+    client = Mock()
+    client.responses.create.return_value = SimpleNamespace(
+        status="completed",
+        output_text=json.dumps(
+            {
+                "targets": [
+                    {
+                        "image_text": "nhân viên cho hươu ăn",
+                        "place_name": None,
+                        "pattern": None,
+                        "scope_description": "công viên có cổng trắng",
+                        "unresolved_conditions": missing,
+                    }
+                ],
+                "clarification_question": None,
+            }
+        ),
+    )
+    with pytest.raises(ValueError, match="điều kiện nơi"):
+        route_open("nhân viên ở nơi có cổng trắng", graph, PlannerSettings(_env_file=None), client)

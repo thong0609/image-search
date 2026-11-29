@@ -12,7 +12,7 @@ class PlannerSettings(BaseSettings):
     )
 
     api_key: SecretStr | None = Field(default=None, validation_alias="OPENAI_API_KEY")
-    model: str = Field(default="gpt-5-mini-2025-08-07", min_length=1)
+    model: str = Field(default="gpt-6-luna", min_length=1)
     timeout: float = Field(default=60, gt=0)
     retries: int = Field(default=1, ge=0, le=3)
     max_output_tokens: int = Field(default=4096, ge=256, le=16384)

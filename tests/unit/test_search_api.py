@@ -94,7 +94,10 @@ def test_failure_does_not_expose_configuration(client, service):
 def test_planner_without_key_falls_back_to_whole_query(tmp_path, monkeypatch):
     pytest.importorskip("openai")
     monkeypatch.setenv("OPENAI_API_KEY", "")
-    assert SearchService(tmp_path).plan("chợ") == (None, False)
+    monkeypatch.setenv("IMAGE_SEARCH_PLANNER_LOCAL_MODE", "off")
+    service = SearchService(tmp_path)
+    service.load = Mock()
+    assert service.plan("chợ") == (None, False)
 
 
 def test_only_corpus_images_are_served_and_thumbnails_are_bounded(client, service, tmp_path):

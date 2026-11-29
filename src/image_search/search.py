@@ -161,7 +161,7 @@ class SearchService:
                 if open_graph is not None:
                     from image_search.planner.open_graph import route_open
 
-                    return route_open(text, open_graph, settings, client)
+                    return route_open(text, open_graph, settings, client, diagnostics)
                 result = route_query(text, settings, client)
             if result["status"] != "ok":
                 logging.getLogger(__name__).warning("Planner error: %s", result["error_code"])

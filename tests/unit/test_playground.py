@@ -87,6 +87,7 @@ def planned(clarify=False):
 
 @pytest.fixture
 def model(monkeypatch):
+    monkeypatch.setenv("IMAGE_SEARCH_PLANNER_LOCAL_MODE", "off")
     pytest.importorskip("openai")
     from image_search.planner import router
 
