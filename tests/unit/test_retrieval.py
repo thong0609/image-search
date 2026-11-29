@@ -462,3 +462,13 @@ def test_website_filters_apply_before_ranking_and_never_reintroduce_deleted(engi
     evidence = engine.search("bên trong", np.array([0, 1]), method, 10, apply_filters=False)
     assert "ai" in {r["image_id"] for r in evidence}
     assert "other" not in {r["image_id"] for r in evidence}
+
+
+def test_empty_corpus_returns_no_results_without_querying_stores():
+    from unittest.mock import Mock
+
+    store = Mock()
+    engine = RetrievalEngine([], store, None, None, RetrievalSettings(_env_file=None), None)
+    for method in ("vector", "keyword", "hybrid"):
+        assert engine.search("ảnh", None, method, 20) == []
+    store.search.assert_not_called()

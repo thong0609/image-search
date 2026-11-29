@@ -75,6 +75,24 @@ def search_list(engine, encoder, text, plan, method="hybrid"):
     size, output = engine.settings.list_size, []
     for target, query in texts.items():
         vector = fallback_vectors.get(target)
+        constrained = bool(
+            plan and any(s.target_id == target and s.graph_pattern for s in plan.steps)
+        )
+        if constrained:
+            group = groups.get(target)
+            if group is None:
+                raise ValueError("Thiếu kết quả graph có điều kiện")
+            rows = [{**row, "source": "place"} for row in group["candidates"]]
+            output.append(
+                {
+                    **group,
+                    "selection_limit": size,
+                    "results": rows[:size],
+                    "resolution_status": group["status"],
+                    "graph_constrained": True,
+                }
+            )
+            continue
         whole = engine.search(
             query, vector, "keyword" if vector is None else method, engine.settings.top_k
         )

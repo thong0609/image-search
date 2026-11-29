@@ -32,7 +32,23 @@ class PlaygroundService:
         started = time.perf_counter()
         settings = PlannerSettings()
         decision = self.search.local_plan(text) if settings.local_mode == "heuristic" else None
-        if decision is not None and decision.plan is not None:
+        if mode == "search" and self.search.library is not None:
+            with self.search.lock:
+                self.search.load(False)
+        engine = getattr(self.search, "engine", None)
+        graph = (
+            engine.graph_store
+            if engine is not None
+            and getattr(engine.graph_store, "open_graph_enabled", False) is True
+            else None
+        )
+        if (
+            decision is not None
+            and decision.plan is not None
+            and not (
+                graph and any(s.action == "resolve_entity" or s.graph for s in decision.plan.steps)
+            )
+        ):
             planner = {
                 "text": text,
                 "status": "ok",
@@ -50,7 +66,22 @@ class PlaygroundService:
             }
         else:
             with make_client(settings) as client:
-                planner = route_query(text, settings, client)
+                if graph is not None:
+                    from image_search.planner.open_graph import route_open
+
+                    details = {}
+                    plan = route_open(text, graph, settings, client, details)
+                    planner = {
+                        "text": text,
+                        "status": "ok",
+                        "plan": plan.model_dump(),
+                        "draft": None,
+                        "error_code": None,
+                        "latency_ms": (time.perf_counter() - started) * 1000,
+                        **details,
+                    }
+                else:
+                    planner = route_query(text, settings, client)
             planner.update(
                 decision.metadata()
                 if decision

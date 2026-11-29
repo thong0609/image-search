@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from image_search.graph.pattern import GraphPattern
 from image_search.graph.query import GraphQuery
 
 
@@ -19,6 +20,7 @@ class Step(BaseModel):
     count: int | None = Field(ge=1, le=100)
     depends_on: list[str]
     graph: GraphQuery | None = None
+    graph_pattern: GraphPattern | None = None
     # Tên kèm mô tả nhận diện; chỉ dùng khi tên không có trong graph, không lọc ảnh đích.
     identity_text: str | None = Field(default=None, min_length=1)
 
@@ -51,6 +53,13 @@ class QueryPlan(BaseModel):
             for parent in step.depends_on:
                 if parent not in seen or seen[parent].target_id != step.target_id:
                     raise ValueError("Dependency phải trỏ bước trước đó trong cùng mục tiêu")
+            if step.graph_pattern is not None and (
+                step.action != "retrieve_images"
+                or step.depends_on
+                or step.graph
+                or step.identity_text
+            ):
+                raise ValueError("Open graph pattern phải thuộc bước tìm ảnh trực tiếp")
             if step.graph is not None:
                 anchors = {c.anchor_step_id for c in step.graph.conditions if c.anchor_step_id}
                 if step.graph.within_step_id:
@@ -84,7 +93,10 @@ class QueryPlan(BaseModel):
                 needed.update(step.depends_on)
         if needed != set(seen):
             raise ValueError("Có bước không phục vụ mục tiêu cuối")
-        has_dependency = any(step.depends_on for step in self.steps)
+        has_dependency = any(
+            step.depends_on or (step.graph_pattern and len(step.graph_pattern.edges) > 1)
+            for step in self.steps
+        )
         expected = "multi-target" if len(final) > 1 else "multi-hop" if has_dependency else "single"
         if self.query_type != expected:
             raise ValueError("Loại truy vấn không khớp mục tiêu/dependency")
