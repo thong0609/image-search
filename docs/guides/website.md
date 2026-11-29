@@ -150,3 +150,128 @@ Website hiển thị một biểu tượng xoay khi chờ backend; chuẩn bị 
 thông báo thành công. Các API search/playground trả 503 + Retry-After nếu bị gọi trước khi sẵn sàng.
 Nếu chuẩn bị thất bại, readiness không báo thành công; kiểm tra cấu hình/dịch vụ và khởi động lại API
 sau khi sửa nguyên nhân. `IMAGE_SEARCH_PRELOAD_SEARCH=false` chỉ dùng để tách inference khỏi test.
+
+## Pipeline Luna trên trang nhập CSV
+
+Tại `/admin/imports`, admin có thể chọn nhiều CSV, kiểm tra rồi bắt đầu nhập.
+Mỗi file tạo một job PostgreSQL riêng, giữ idempotency key khi gửi lại. Bật
+“Trích xuất và chuẩn hóa graph bằng Luna” để chạy pipeline offline hiện có sau khi
+ảnh được tải và embedding. Mặc định 16 worker trích xuất; có thể chọn 1–32 và không giới hạn tổng request. Chuẩn hóa dùng các request LLM song song theo cấu hình worker, với một đầu ghi catalog chung.
+
+Worker cần `OPENAI_API_KEY` (hoặc `GRAPH_OFFLINE_API_KEY`), `GRAPH_OFFLINE_MODEL=gpt-6-luna` và cấu hình Qdrant/Neo4j
+như [hướng dẫn offline](offline-graph.md). Khởi động worker bằng:
+
+```bash
+uv run image-search-worker
+```
+
+Luồng graph: tải ảnh/embedding → trích xuất → tra catalog/chuẩn hóa → staging chung theo job
+→ **Sẵn sàng công bố**. Worker dừng tại đây. Admin bấm **Công bố (Publish)** mới tạo và
+kiểm tra snapshot đầy đủ rồi chuyển phiên bản tìm kiếm. Job không bật graph cũng chờ thao tác này.
+Nếu graph lỗi hoặc bị pause, chưa được công bố. Nếu còn record tải lỗi, admin có thể công bố
+phần đã xử lý; kết quả hiển thị **Hoàn tất, còn bản ghi lỗi**, giữ nguyên chi tiết lỗi.
+Publish lỗi thì phải bấm Công bố để thử lại; không trích xuất hoặc embedding lại toàn job.
+
+Trang chi tiết tự cập nhật 3 giây: stage, batch/record, request đang bay/chờ retry, số lỗi,
+token, thời gian, lý do tạm dừng. Input/output trích xuất và chuẩn hóa có phân trang 10 batch.
+Tài khoản admin mới xem được những thông tin này.
+
+Có nút tạm dừng, **Chỉ tiếp tục**, **Tiếp tục và thử lại lỗi** và hủy.
+Chỉ tiếp tục (action=resume_only) giữ nguyên status, attempts và last_error của các
+record lỗi; chỉ tiếp tục phần dang dở. Nút thử lại lỗi (action=resume) mới xếp lại
+record failed có retryable=true. Retry API chờ 2, 4, 8… giây; 10 lỗi API liên tiếp
+thì dừng, chờ request đang bay ghi checkpoint. Giai đoạn công bố không nhận pause/cancel để
+tránh can thiệp vào việc chuyển snapshot. Hai chế độ tiếp tục đều giữ checkpoint thành công. Worker crash/restart sẽ lấy lại job running sau khi khóa
+PostgreSQL được giải phóng. Pause/cancel được lưu trong jobs.result; trạng thái pause lưu bằng
+retry_wait, không cần migration. Job cancelled không tự chạy lại.
+
+Worker và backend phải dùng cùng IMAGE_SEARCH_STORAGE_ROOT. Checkpoint/input/output lưu dưới
+`<storage_root>/imports/<job_id>/offline/`; vector vẫn chỉ lưu ở Qdrant. Không chạy hai worker
+CLI trực tiếp cùng thư mục artifact của job web. Không tự chạy lại lượt CLI 5 CSV đã pause.
+
+API bổ sung:
+
+- POST `/v1/admin/imports`: form graph_enabled, graph_workers, graph_max_requests.
+- POST `/v1/admin/imports/{id}/control`: JSON action=pause|resume|cancel.
+- GET `/v1/admin/imports/{id}`: cấu hình graph và tiến độ pipeline lưu trong PostgreSQL.
+- GET `/v1/admin/imports/{id}/graph-results?phase=extraction|normalization&offset=0`: audit theo trang.
+
+### Theo dõi theo lượt nhập
+
+Các file được chọn cùng lần upload dùng chung group_id và hiển thị thành một lượt nhập.
+Màn hình chính ưu tiên tổng bản ghi, đã xử lý, thành công, lỗi bản ghi, bỏ qua, đang xử lý
+và chờ xử lý. Lịch sử cũng theo lượt nhập, không tạo từng thẻ tiến độ file.
+Đã xử lý = thành công + lỗi bản ghi + bỏ qua; thành công nghĩa là đã công bố vào kho.
+Ảnh unchanged còn chờ graph được tính là đang xử lý, không cộng vào số hoàn tất/bỏ qua.
+Ảnh đã chuẩn bị và record đã trích xuất có bộ đếm riêng để quan sát các giai đoạn đang chạy.
+Lỗi API khi retry không cộng thành lỗi bản ghi. Số request/token và input/output nằm trong
+nhật ký kỹ thuật mở khi cần. Chi tiết mặc định chỉ hiện record lỗi, mỗi trang 50 dòng.
+Các job cũ không có group_id vẫn xem được như một lượt riêng. Pause/resume/cancel áp dụng
+cho các job có thể điều khiển trong cả lượt; job đang công bố hoặc đã kết thúc được giữ nguyên.
+
+API thống kê: GET `/v1/admin/imports/batches/recent`, GET `/v1/admin/imports/batches/{id}`
+(với status và offset), POST `/v1/admin/imports/batches/{id}/control`.
+
+### Công bố graph quan hệ mở cùng ảnh
+
+Cập nhật: graph Luna đã nối với retrieval. Sau staging và kiểm tra, Publisher tạo manifest
+Qdrant/Neo4j cho toàn bộ dữ liệu còn hiệu lực rồi công bố pointer open_generation,
+registry_collection, open_hash trong search_configs cùng phiên bản ảnh. Nhập lại dữ liệu
+unchanged vẫn có thể công bố graph mà không cần tải/embedding lại ảnh. Nếu không có facts hợp lệ,
+kho vẫn phục vụ ảnh bằng hybrid và ánh xạ entity hiện có. Trạng thái staging chỉ là bước trung gian;
+job hoàn tất đã công bố graph có facts. Search/Playground tự đọc phiên bản mới.
+
+### Gối đầu embedding và trích xuất graph
+
+Worker chuyển record sang hàng đợi graph ngay khi batch embedding đã upsert Qdrant thành công.
+Consumer dùng số worker Luna đã cấu hình; producer tiếp tục tải/embedding các batch kế tiếp.
+Hàng đợi chờ tối đa 32 batch để không tăng bộ nhớ vô hạn. Registry normalization/công bố snapshot
+vẫn chạy sau khi đã thu đủ extraction của lượt nhập; không đưa dữ liệu dở dang vào tìm kiếm.
+
+Ảnh đã staged từ lượt chạy cũ được đưa sang graph trước, không tải hoặc embedding lại.
+Ranh giới batch được lưu nguyên tử trong offline/stream-groups.json, checkpoint trong
+stream-extract/responses. Resume dùng lại các batch đó, không ghép lại và gọi API trùng.
+Retry/request budget và circuit breaker sau 10 lỗi liên tiếp dùng chung cho toàn consumer,
+không reset theo batch. Pause/cancel dừng gửi mới và chờ request đang bay lưu kết quả.
+Tracking lưu đồng thời images và extraction; images_graph biểu thị hai công đoạn đang gối đầu.
+
+Bộ đếm chính trên web là số đã embedding và đã trích xuất, tăng theo batch ngay khi xong.
+Mẫu số loại các dòng bị bỏ qua ngay lúc nhận CSV. Đã công bố hiển thị riêng, không dùng làm
+bộ đếm 'thành công' trong khi pipeline đang chạy. Hai bước embedding/trích xuất không cộng lại.
+
+### Không giới hạn tổng request trên admin
+
+Luồng nhập web không đặt trần tổng request cho trích xuất hoặc chuẩn hóa. Đã bỏ trường
+graph_max_requests và ô giới hạn request trên giao diện. Các job cũ cũng không áp dụng
+max_requests đã lưu. Vẫn giữ backoff và circuit breaker sau 10 lỗi API liên tiếp.
+Job đã dừng không tự resume sau thay đổi này. CLI không giới hạn mặc định; chỉ giới hạn
+nếu người chạy chủ động truyền --max-requests.
+
+### Giao diện theo luồng offline
+
+Khung tiến độ trình bày 5 bước theo thứ tự: kiểm tra CSV → chuẩn bị ảnh → trích xuất triples
+→ chuẩn hóa graph → công bố. Mỗi bước có mô tả, trạng thái và bộ đếm đúng đơn vị.
+Bước chuẩn hóa chứa tiến độ embedding registry và số mục đã chuẩn hóa. Màu/trạng thái
+phân biệt đang chạy, tạm dừng, đã xong và chờ bước trước. Ảnh/LLM có thể cùng chạy.
+Banner trên cùng cho biết đang ở bước nào và dữ liệu đã được công bố để tìm kiếm hay chưa.
+Bản ghi lỗi, nút điều khiển, lịch sử và nhật ký kỹ thuật nằm sau khung luồng.
+
+
+Cập nhật 29/11: trạng thái chờ publish dùng `jobs.status=retry_wait` và
+`result.publish_ready=true`; API/UI trả `ready_to_publish`. Chỉ admin gửi action=publish
+mới xếp lượt công bố vào worker. Nút Chỉ tiếp tục không thay thế cho việc duyệt publish.
+Batch checkpoint giữ nguyên bằng chứng khi loại ảnh hỏng; graph đầu ra chỉ giữ provenance
+của record ảnh còn hợp lệ. Original JPEG và thumbnail dùng đường dẫn riêng.
+
+### Theo dõi các bước chạy gối đầu
+
+Trang chi tiết lượt nhập có bảng riêng cho tải ảnh, embedding, trích xuất, chuẩn hóa và
+staging: chờ, đang xử lý, thành công, còn lỗi, request chờ retry và lỗi đã gặp.
+Lỗi cũ chỉ được giải quyết khi bước đó thành công; đưa lại vào hàng đợi không xóa lịch sử.
+Request/token tích lũy giữ qua resume; thời gian request LLM được tách cho trích xuất và
+chuẩn hóa. Chúng có thể chạy đồng thời, không cộng các số này làm độ trễ toàn lượt.
+
+Mỗi bước có hàng đợi tối đa 32 batch; đầy hàng đợi thì bước trước chờ chỗ trống.
+Không có rào chờ toàn bộ file trước trích xuất, chuẩn hóa hay staging. Chỉ kiểm tra cuối lượt
+và Publish cần đủ các batch hợp lệ. Sau cập nhật code cần khởi động lại backend và worker;
+việc khởi động lại không thay thế thao tác Tiếp tục/Publish của admin với lượt đang tạm dừng.
