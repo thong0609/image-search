@@ -60,6 +60,18 @@ class GraphStore:
             "MATCH (n {dataset_id:$dataset}) RETURN labels(n) AS labels, properties(n) AS p",
             **params,
         ).data()
+        if not nodes:
+            from image_search.adapters.qdrant.metadata import snapshot_hash
+
+            if self.snapshot == snapshot_hash({}):
+                graph = {
+                    "metadata_sha256": self.snapshot,
+                    "image_ids": [],
+                    "entities": [],
+                    "image_links": [],
+                    "relations": [],
+                }
+                return {**graph, "graph_sha256": digest(graph)}
         if not nodes or any(set(n["labels"]) not in ({"Image"}, {"Entity"}) for n in nodes):
             raise ValueError("Graph rỗng hoặc còn node nguồn; cần import graph quan hệ")
         if any(n["p"].get("metadata_sha256") != self.snapshot for n in nodes):

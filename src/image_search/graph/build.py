@@ -108,6 +108,8 @@ def build_graph(records, groups, responses, index, payloads):
 
 def validate_graph(graph):
     ids = {n["entity_id"] for n in graph["entities"]}
+    if not ids and not graph["image_ids"] and not graph["image_links"] and not graph["relations"]:
+        return
     if not ids or len(ids) != len(graph["entities"]):
         raise ValueError("Entity rỗng/trùng ID")
     for iid, eid in graph["image_links"]:

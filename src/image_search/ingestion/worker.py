@@ -7,6 +7,7 @@ Each item is checkpointed before publication; retries reuse staged vectors.
 import hashlib
 import io
 import json
+import logging
 
 import httpx
 import sqlalchemy as sa
@@ -18,6 +19,8 @@ from image_search.adapters.qdrant.vectors import point_id
 from image_search.baseline.download import fetch_bytes
 from image_search.embedding.encoder import load_encoder, normalize, processor_hash
 from image_search.embedding.settings import EmbeddingSettings
+from image_search.ingestion.offline import ImageGraphStream, OfflineImport, PipelinePaused
+from image_search.ingestion.stages import StageProgress, StageQueue
 
 
 class ImportWorker:
@@ -59,6 +62,11 @@ class ImportWorker:
                 return False
             root = dict(root)
             conn.execute(jobs.update().where(jobs.c.id == root["id"]).values(status="running"))
+        offline = OfflineImport(self.engine, self.settings, root)
+        graph_enabled = root["payload"].get("graph", {}).get("enabled", False)
+        graph_stream = None
+        image_queue = None
+        stages = StageProgress(offline)
         publisher = Publisher(self.engine, self.client, self.settings, root)
         try:
             with self.engine.begin() as conn:
@@ -82,6 +90,10 @@ class ImportWorker:
                         maintenance={**gate, "writes_blocked": True, "import_id": str(root["id"])}
                     )
                 )
+            if root["result"].get("publish_requested"):
+                offline.check()
+                self.publish_ready(root, publisher, offline)
+                return True
             index = publisher.base_index()
             from image_search.embedding.index import load_index
 
@@ -121,40 +133,140 @@ class ImportWorker:
                         )
                     ).mappings()
                 ]
+            ready_records, offset = [], None
+            if graph_enabled:
+                while True:
+                    points, offset = self.client.scroll(
+                        stage, limit=256, offset=offset, with_payload=True, with_vectors=False
+                    )
+                    ready_records.extend(p.payload["record"] for p in points)
+                    if offset is None:
+                        break
+                with self.engine.connect() as conn:
+                    unchanged = list(
+                        conn.scalars(
+                            sa.select(jobs.c.payload).where(
+                                jobs.c.parent_id == root["id"],
+                                jobs.c.status == "skipped",
+                                jobs.c.result["stage"].as_string() == "unchanged",
+                            )
+                        )
+                    )
+                for payload in unchanged:
+                    row = payload["record"]
+                    prior = known.get((row.get("entity_id"), row.get("image_url")))
+                    if prior:
+                        ready_records.append(prior)
+                graph_stream = ImageGraphStream(offline, ready_records, progress=stages)
+            ready_ids = {r["record_id"] for r in ready_records}
+
+            def encode_batch(value):
+                prepared, reused = value
+                if prepared:
+                    self.encode(prepared, stage, index, embedding)
+                if graph_stream:
+                    graph_stream.submit([data["record"] for _, data in prepared] + reused)
+
+            image_queue = StageQueue("embedding", encode_batch, stages, offline.check)
             for start in range(0, len(items), embedding.batch_size):
+                image_queue.check_health()
+                if graph_stream:
+                    graph_stream.check()
+                offline.progress(
+                    "images_graph" if graph_stream else "images",
+                    images={"processed_this_run": start, "remaining_items": len(items)},
+                )
                 batch = items[start : start + embedding.batch_size]
-                prepared = []
+                prepared, reused = [], []
                 for item in batch:
                     incoming = item["payload"]["record"]
+                    if "import-" + item["payload"]["source_key"] in ready_ids:
+                        self.update(item["id"], status="running", result={"stage": "staged"})
+                        continue
                     prior = known.get((incoming["entity_id"], incoming["image_url"]))
                     if prior and all(
                         incoming.get(k, "") == str(prior.get(k) or "") for k in REQUIRED_COLUMNS
                     ):
                         self.update(item["id"], status="skipped", result={"stage": "unchanged"})
+                        reused.append(prior)
                         continue
                     self.update(item["id"], status="running", attempts=item["attempts"] + 1)
+                    import time
+
+                    started = time.monotonic()
+                    stages.update("download", str(item["id"]), "running", 1)
                     try:
                         prepared.append((item, self.prepare(item, root)))
                     except Exception as error:
                         self.item_error(item, error)
-                if prepared:
-                    self.encode(prepared, stage, index, embedding)
-            publisher.publish(stage)
-            with self.engine.connect() as conn:
-                failed = conn.scalar(
-                    sa.select(sa.func.count())
-                    .select_from(jobs)
-                    .where(jobs.c.parent_id == root["id"], jobs.c.status == "failed")
+                        stages.update(
+                            "download",
+                            str(item["id"]),
+                            "failed",
+                            1,
+                            time.monotonic() - started,
+                            error,
+                        )
+                    else:
+                        stages.update(
+                            "download",
+                            str(item["id"]),
+                            "completed",
+                            1,
+                            time.monotonic() - started,
+                        )
+                if prepared or reused:
+                    image_queue.put(
+                        [str(item["id"]) for item, _ in prepared]
+                        + ["unchanged:" + row["record_id"] for row in reused],
+                        (prepared, reused),
+                        len(prepared) + len(reused),
+                    )
+            try:
+                image_queue.finish()
+            finally:
+                if graph_stream:
+                    graph_stream.finish()
+            offline.check()
+            offline.progress("ready_to_publish", publish_ready=True, publish_requested=False)
+            self.update(root["id"], status="retry_wait", last_error=None)
+        except PipelinePaused as error:
+            action = offline.control()
+            with self.engine.begin() as conn:
+                current = conn.scalar(sa.select(jobs.c.result).where(jobs.c.id == root["id"]))
+                conn.execute(
+                    jobs.update()
+                    .where(jobs.c.id == root["id"])
+                    .values(
+                        status="cancelled" if action == "cancel" else "retry_wait",
+                        result={**current, "pause_reason": str(error)},
+                        last_error=None,
+                    )
                 )
-            self.update(root["id"], status="failed" if failed else "succeeded", last_error=None)
         except Exception as error:
             # Staging checkpoints remain; retry root can finish publication after dependency repair.
+            logging.getLogger(__name__).exception("Import %s failed", root["id"])
+            if root["result"].get("publish_requested"):
+                # Retry publication requires another explicit admin action.
+                with self.engine.begin() as conn:
+                    result = conn.scalar(sa.select(jobs.c.result).where(jobs.c.id == root["id"]))
+                    conn.execute(
+                        jobs.update()
+                        .where(jobs.c.id == root["id"])
+                        .values(
+                            result={**result, "publish_requested": False, "stage": "publish_failed"}
+                        )
+                    )
             self.update(
                 root["id"],
                 status="failed",
-                last_error=f"Công bố chưa hoàn tất ({type(error).__name__}). Có thể thử lại.",
+                last_error=f"Xử lý chưa hoàn tất ({type(error).__name__}). Có thể thử lại.",
             )
         finally:
+            if image_queue is not None:
+                image_queue.close()
+            if graph_stream is not None:
+                graph_stream.close()
             with self.engine.begin() as conn:
                 active = (
                     conn.execute(
@@ -176,6 +288,30 @@ class ImportWorker:
                     )
         return True
 
+    def publish_ready(self, root, publisher, offline):
+        if not root["result"].get("publish_ready"):
+            raise ValueError("Lượt nhập chưa sẵn sàng công bố")
+        offline.progress("publishing")
+        publisher.publish(f"image_search_import_{root['id'].hex}")
+        with self.engine.connect() as conn:
+            failed = conn.scalar(
+                sa.select(sa.func.count())
+                .select_from(jobs)
+                .where(jobs.c.parent_id == root["id"], jobs.c.status == "failed")
+            )
+        offline.progress(
+            "completed",
+            publish_ready=False,
+            publish_requested=False,
+            publication=(
+                "images_and_graph_published"
+                if root["payload"].get("graph", {}).get("enabled")
+                else "images_published"
+            ),
+            completed_with_errors=bool(failed),
+        )
+        self.update(root["id"], status="succeeded", last_error=None)
+
     def prepare(self, item, root):
         folder = self.settings.storage_root / "imports" / str(root["id"])
         folder.mkdir(parents=True, exist_ok=True)
@@ -183,7 +319,14 @@ class ImportWorker:
         if checkpoint.exists():
             return json.loads(checkpoint.read_text())
         row = item["payload"]["record"]
-        with httpx.Client(timeout=30, trust_env=False) as client:
+        with httpx.Client(
+            timeout=30,
+            trust_env=False,
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Referer": row.get("page_url") or row["image_url"],
+            },
+        ) as client:
             data = fetch_bytes(client, row["image_url"], 25 * 1024 * 1024)
         iid = hashlib.sha256(data).hexdigest()
         with Image.open(io.BytesIO(data)) as image:
@@ -196,7 +339,8 @@ class ImportWorker:
             rotated = ImageOps.exif_transpose(image).convert("RGB")
         path = folder / f"{iid}.{extension}"
         path.write_bytes(data)
-        thumb = folder / f"{iid}.jpg"
+        thumb = folder / "thumbnails" / f"{iid}.jpg"
+        thumb.parent.mkdir(parents=True, exist_ok=True)
         width, height = rotated.size
         rotated.thumbnail((640, 480))
         rotated.save(thumb, "JPEG", quality=82)
