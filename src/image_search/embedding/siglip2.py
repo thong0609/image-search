@@ -13,12 +13,15 @@ from image_search.timing import timed
 
 
 class Siglip2Embedding:
-    def __init__(self, settings, collection=None):
+    def __init__(self, settings, collection=None, *, qdrant_timeout=None):
         self.settings = settings
         started = time.perf_counter()
-        self.corpus, self.index, self.vector_store = (
-            load_index(collection=collection) if collection else load_index()
-        )
+        options = {}
+        if collection:
+            options["collection"] = collection
+        if qdrant_timeout is not None:
+            options["qdrant_timeout"] = qdrant_timeout
+        self.corpus, self.index, self.vector_store = load_index(**options)
         self.index_check_seconds = time.perf_counter() - started
         config = self.index["config"]
         started = time.perf_counter()
@@ -36,6 +39,21 @@ class Siglip2Embedding:
         if not texts or any(not isinstance(t, str) or not t.strip() for t in texts):
             raise ValueError("Danh sách text rỗng hoặc có text không hợp lệ")
         batches, details = [], []
+        progress = getattr(self, "embedding_progress", None)
+        started = time.monotonic()
+
+        def report(completed):
+            if progress:
+                progress(
+                    {
+                        "completed": completed,
+                        "total": len(texts),
+                        "elapsed_seconds": round(time.monotonic() - started, 2),
+                        "state": "completed" if completed == len(texts) else "running",
+                    }
+                )
+
+        report(0)
         for start in range(0, len(texts), self.settings.batch_size):
             batch = texts[start : start + self.settings.batch_size]
             # Đếm token bằng cùng processor để ghi rõ query nào bị cắt.
@@ -56,6 +74,7 @@ class Siglip2Embedding:
             if vectors.shape != (len(batch), self.dimensions):
                 raise ValueError("Text vector không cùng số chiều với image index")
             batches.append(vectors)
+            report(start + len(batch))
         return np.concatenate(batches), details
 
     def verify_image_samples(self, count=3):

@@ -35,7 +35,7 @@ def build_index(
     if batch_size < 1 or threads < 1:
         raise ValueError("batch-size/threads phải lớn hơn 0")
     manifest = load_manifest(manifest_path)
-    client = create_qdrant_client(get_settings())
+    client = create_qdrant_client(get_settings(), timeout=get_settings().qdrant_write_timeout)
     try:
         if client.collection_exists(collection):
             _, existing, existing_store = load_index(manifest_path, collection)
@@ -98,10 +98,14 @@ def build_index(
         client.close()
 
 
-def load_index(manifest_path=None, collection=None):
+def load_index(manifest_path=None, collection=None, *, qdrant_timeout=None):
     collection = collection or RetrievalSettings().qdrant_collection
     manifest = load_manifest(manifest_path) if manifest_path else None
-    client = create_qdrant_client(get_settings())
+    client = (
+        create_qdrant_client(get_settings(), timeout=qdrant_timeout)
+        if qdrant_timeout is not None
+        else create_qdrant_client(get_settings())
+    )
     try:
         metadata = read_metadata(client, collection)
         config = metadata["config"]

@@ -18,7 +18,7 @@ def sync_text(settings):
     from image_search.embedding.siglip2 import Siglip2Embedding
     from image_search.embedding.text_index import build_text_index
 
-    encoder = Siglip2Embedding(settings)
+    encoder = Siglip2Embedding(settings, qdrant_timeout=get_settings().qdrant_write_timeout)
     try:
         index, truncated = build_text_index(encoder)
     finally:
@@ -52,7 +52,7 @@ def main():
         )
         return
     corpus = load_manifest(settings.manifest)
-    client = create_qdrant_client(get_settings())
+    client = create_qdrant_client(get_settings(), timeout=get_settings().qdrant_write_timeout)
     try:
         index = read_metadata(client, collection)
         if index["config"]["manifest_sha256"] != file_hash(settings.manifest) or index[

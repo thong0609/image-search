@@ -2,7 +2,7 @@ import logging
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -12,6 +12,7 @@ class Settings(BaseSettings):
         "postgresql+psycopg://image_search:change-me@localhost:5432/image_search"
     )
     qdrant_url: str = "http://localhost:6333"
+    qdrant_write_timeout: float = Field(default=60, gt=0, allow_inf_nan=False)
     storage_root: Path = Path("var/objects")
     log_level: str = "INFO"
     preload_search: bool = True

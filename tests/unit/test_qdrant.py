@@ -196,3 +196,18 @@ def test_index_metadata_is_stored_in_qdrant():
     save_metadata(client, "images", index)
     assert read_metadata(client, "images") == index
     client.close()
+
+
+def test_qdrant_write_timeout_does_not_change_online_default(monkeypatch):
+    from unittest.mock import Mock
+
+    from image_search.adapters.qdrant.client import create_qdrant_client
+    from image_search.config import Settings
+
+    constructor = Mock()
+    monkeypatch.setattr("image_search.adapters.qdrant.client.QdrantClient", constructor)
+    settings = Settings(_env_file=None, qdrant_write_timeout=90)
+    create_qdrant_client(settings)
+    assert constructor.call_args.kwargs["timeout"] == 3
+    create_qdrant_client(settings, timeout=settings.qdrant_write_timeout)
+    assert constructor.call_args.kwargs["timeout"] == 90
