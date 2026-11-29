@@ -34,6 +34,8 @@ class RetrievalEngine:
         """entity_ids=None: toàn kho; tập rỗng: không có phạm vi hợp lệ."""
         if method not in ("vector", "keyword", "hybrid"):
             raise ValueError("Phương pháp không hợp lệ")
+        if not self.image_ids:
+            return []
         eligible = None
         if entity_ids is not None:
             eligible = self.graph_store.images_for(entity_ids) if entity_ids else set()

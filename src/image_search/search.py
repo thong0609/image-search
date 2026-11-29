@@ -29,6 +29,7 @@ class SearchService:
         self.images = {}
         self.library = None
         self.index = None
+        self.loaded_graph_config = None
         self.local_planner = HeuristicPlanner()
         self.plans = PlanCache(PlannerSettings().cache_size)
 
@@ -51,12 +52,18 @@ class SearchService:
             retrieval = retrieval.model_copy(update={"qdrant_collection": collection})
             graph_settings = GraphSettings().model_copy(
                 update={
+                    "open_generation": active["graph_config"].get("open_generation"),
+                    "registry_collection": active["graph_config"].get("registry_collection"),
+                    "open_hash": active["graph_config"].get("open_hash"),
                     "dataset_id": active["graph_config"].get(
                         "dataset_id", GraphSettings().dataset_id
-                    )
+                    ),
                 }
             )
-            if self.engine is not None and self.engine.vector_store.collection != collection:
+            if self.engine is not None and (
+                self.engine.vector_store.collection != collection
+                or self.loaded_graph_config != active["graph_config"]
+            ):
                 self.engine.vector_store.client.close()
                 self.engine.graph_store.driver.close()
                 self.engine = None
@@ -66,6 +73,7 @@ class SearchService:
         if self.engine is None:
             engine, corpus, index = load_engine(embedding, retrieval, graph_settings=graph_settings)
             self.engine = engine
+            self.loaded_graph_config = active["graph_config"] if active else None
             self.index = index
             self.local_planner = HeuristicPlanner(
                 getattr(engine.graph_store, "planner_entities", ())
@@ -97,14 +105,28 @@ class SearchService:
         from image_search.planner.router import PROMPT, make_client, route_query
 
         settings = PlannerSettings()
+        with self.lock:
+            self.load(False)
+            open_graph = (
+                self.engine.graph_store
+                if self.engine is not None
+                and getattr(self.engine.graph_store, "open_graph_enabled", False) is True
+                else None
+            )
         decision = self.local_plan(text)
         if diagnostics is not None:
             diagnostics.update(decision.metadata())
-        if decision.plan is not None:
+        if decision.plan is not None and not (
+            open_graph and any(s.action == "resolve_entity" or s.graph for s in decision.plan.steps)
+        ):
             return decision.plan, False
 
         def create():
             with make_client(settings) as client:
+                if open_graph is not None:
+                    from image_search.planner.open_graph import route_open
+
+                    return route_open(text, open_graph, settings, client)
                 result = route_query(text, settings, client)
             if result["status"] != "ok":
                 logging.getLogger(__name__).warning("Planner error: %s", result["error_code"])
@@ -112,11 +134,19 @@ class SearchService:
             return QueryPlan.model_validate(result["plan"])
 
         # Đổi prompt/model/mức suy luận thì kế hoạch cũ không được dùng lại.
-        key = (normalize_query(text), PROMPT, settings.model, settings.reasoning_effort)
+        key = (
+            normalize_query(text),
+            PROMPT,
+            settings.model,
+            settings.reasoning_effort,
+            open_graph.graph_hash if open_graph else None,
+        )
         try:
             return self.plans.get_or_create(key, create)
         except ValueError as error:
             logging.getLogger(__name__).warning("Planner unavailable: %s", type(error).__name__)
+            if open_graph is not None:
+                raise
             return None, False
 
     def retrieve(self, text, plan, method="hybrid", filters=None):
