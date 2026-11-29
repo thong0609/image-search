@@ -1,0 +1,3 @@
+{"query_id":"target-scope-manor-single","text":"ảnh đô thị manor centural park ở hà nội","expected_type":"single","expected_targets":1,"forbidden_additions":["ban ngày","toàn cảnh","nhà thấp tầng","cửa hàng","vỉa hè"]}
+{"query_id":"target-scope-manor-explicit-two","text":"ảnh toàn cảnh và ảnh bên trong nhà mẫu The Manor Central Park","expected_type":"multi-target","expected_targets":2}
+{"query_id":"target-scope-one-facade","text":"ảnh mặt tiền màu đỏ có cửa kính","expected_type":"single","expected_targets":1}

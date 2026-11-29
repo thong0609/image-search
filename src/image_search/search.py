@@ -169,9 +169,11 @@ class SearchService:
             return QueryPlan.model_validate(result["plan"])
 
         # Đổi prompt/model/mức suy luận thì kế hoạch cũ không được dùng lại.
+        from image_search.planner.open_graph import PROMPT as OPEN_PROMPT
+
         key = (
             normalize_query(text),
-            PROMPT,
+            OPEN_PROMPT if open_graph else PROMPT,
             settings.model,
             settings.reasoning_effort,
             open_graph.graph_hash if open_graph else None,
