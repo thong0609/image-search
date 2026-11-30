@@ -44,6 +44,8 @@ class SearchService:
         from image_search.retrieval.runtime import load_engine
         from image_search.retrieval.settings import RetrievalSettings
 
+        if self.loaded_snapshot_current(needs_encoder):
+            return
         embedding = EmbeddingSettings()
         retrieval = RetrievalSettings()
         graph_settings = None
@@ -114,6 +116,26 @@ class SearchService:
             self.library.validate_index(self.index)
         if needs_encoder and self.encoder is None:
             self.encoder = Siglip2Embedding(embedding, collection=retrieval.qdrant_collection)
+
+    def loaded_snapshot_current(self, needs_encoder):
+        """One catalog query when the active snapshot is already loaded (hot request path)."""
+        if (
+            self.library is None
+            or self.engine is None
+            or self.index is None
+            or (needs_encoder and self.encoder is None)
+        ):
+            return False
+        with self.library.engine.connect() as conn:
+            active = self.library.active_config(conn)
+        if (
+            active["id"] != self.loaded_config_id
+            or active["graph_config"] != self.loaded_graph_config
+            or active["vector_index"].get("collection") != self.engine.vector_store.collection
+        ):
+            return False
+        self.library.check_index(active["vector_index"], self.index)
+        return True
 
     def snapshot_changed(self):
         if self.library is None or self.loaded_config_id is None:

@@ -250,3 +250,32 @@ def test_unknown_short_name_is_not_automatically_single(planner):
 )
 def test_whole_word_matches_like_word_boundary_regex(text, part, expected):
     assert whole_word(text, part) == expected
+
+
+def test_loaded_snapshot_skips_reload_until_active_config_changes(tmp_path):
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    service = SearchService(tmp_path)
+    config = {
+        "id": uuid4(),
+        "graph_config": {"open_hash": "g1"},
+        "vector_index": {"collection": "c1", "index_sha256": "i1", "metadata_sha256": "m1"},
+    }
+    library = Mock()
+    library.active_config.side_effect = lambda conn: config
+    library.check_index = Mock()
+    service.library = library
+    service.engine = SimpleNamespace(vector_store=SimpleNamespace(collection="c1"))
+    service.index = {"index_sha256": "i1", "search_metadata_sha256": "m1"}
+    service.encoder = object()
+    service.loaded_config_id = config["id"]
+    service.loaded_graph_config = {"open_hash": "g1"}
+    assert service.loaded_snapshot_current(True)
+    library.check_index.assert_called_once_with(config["vector_index"], service.index)
+    config = {**config, "id": uuid4()}
+    assert not service.loaded_snapshot_current(True)
+    service.encoder = None
+    service.loaded_config_id = config["id"]
+    assert not service.loaded_snapshot_current(True)
+    assert service.loaded_snapshot_current(False)

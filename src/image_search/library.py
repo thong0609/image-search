@@ -115,12 +115,15 @@ class Library:
 
     def validate_index(self, index):
         with self.engine.connect() as conn:
-            active = self.active_config(conn)["vector_index"]
-            if (
-                active.get("index_sha256") != index["index_sha256"]
-                or active.get("metadata_sha256") != index["search_metadata_sha256"]
-            ):
-                fail("CONFIG_CHANGED", "Catalog và index chưa đồng bộ. Cần bảo trì.", 503)
+            self.check_index(self.active_config(conn)["vector_index"], index)
+
+    @staticmethod
+    def check_index(active, index):
+        if (
+            active.get("index_sha256") != index["index_sha256"]
+            or active.get("metadata_sha256") != index["search_metadata_sha256"]
+        ):
+            fail("CONFIG_CHANGED", "Catalog và index chưa đồng bộ. Cần bảo trì.", 503)
 
     def visible(self, collection_ids=None):
         with self.engine.connect() as conn:
