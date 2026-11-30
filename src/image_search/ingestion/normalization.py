@@ -12,6 +12,7 @@ from image_search.graph.activation import combine
 from image_search.graph.offline.catalog import CanonicalCatalog
 from image_search.graph.offline.extract import Settings, atomic_json
 from image_search.graph.offline.models import digest
+from image_search.graph.offline.modes import graph_mode
 from image_search.graph.offline.normalize import IncrementalNormalizer
 from image_search.graph.offline.registry import build
 
@@ -137,6 +138,8 @@ class NormalizationSession:
             should_stop=offline.control,
             on_progress=self.report,
             workers=offline.root.get("payload", {}).get("graph", {}).get("workers", 16),
+            # Rules mode is LLM-free end to end: exact catalog matches only.
+            semantic=graph_mode(offline.root) != "rules",
         )
         self.resources.callback(self.resolver.close)
 

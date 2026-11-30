@@ -106,6 +106,7 @@ def grounded(fact, record):
 class HybridExtractor:
     def __init__(self, settings, output):
         settings.validate_endpoint()
+        settings.require_key()
         self.settings, self.output = settings, Path(output)
         self.config = dict(
             model=settings.model,

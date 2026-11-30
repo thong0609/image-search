@@ -18,14 +18,20 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env", env_prefix="GRAPH_OFFLINE_", extra="ignore", populate_by_name=True
     )
-    api_key: SecretStr = Field(
-        validation_alias=AliasChoices("GRAPH_OFFLINE_API_KEY", "OPENAI_API_KEY")
+    # Optional: the rules extraction mode runs without any provider key.
+    api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("GRAPH_OFFLINE_API_KEY", "OPENAI_API_KEY")
     )
     base_url: str = "https://api.openai.com/v1"
     model: str = "gpt-6-luna"
     max_tokens: int = Field(default=4096, ge=128)
     timeout: float = Field(default=180, gt=0)
     retries: int = Field(default=1, ge=0, le=3)
+
+    def require_key(self):
+        if self.api_key is None or not self.api_key.get_secret_value():
+            raise ValueError("Thiếu OPENAI_API_KEY cho chế độ trích xuất dùng LLM")
+        return self.api_key
 
     def validate_endpoint(self):
         if self.base_url.rstrip("/") != "https://api.openai.com/v1":
@@ -72,6 +78,7 @@ def prepare(csv_path, max_chars=18000):
 
 def run(groups, output, settings, max_requests=None):
     settings.validate_endpoint()
+    settings.require_key()
     output = Path(output)
     prompt = Path(__file__).with_name("prompt.txt").read_text()
     config = {

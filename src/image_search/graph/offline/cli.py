@@ -42,6 +42,12 @@ def main():
     p.add_argument("--max-chars", type=int, default=9000)
     p.add_argument("--max-records", type=int, default=8)
     p.add_argument("--max-tokens", type=int, default=8192)
+    p.add_argument(
+        "--mode",
+        choices=("llm", "rules", "hybrid"),
+        default="llm",
+        help="llm: free-form extraction; rules: no LLM; hybrid: rules + closed-schema LLM",
+    )
     args = parser.parse_args()
     try:
         if args.command == "extract-many":
@@ -62,6 +68,7 @@ def main():
                 Settings(max_tokens=args.max_tokens),
                 args.max_requests,
                 workers=args.workers,
+                mode=args.mode,
             )
             print(result["state"])
         elif args.command == "prepare":

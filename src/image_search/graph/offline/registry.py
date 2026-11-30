@@ -12,6 +12,8 @@ def build(responses, decisions=None):
         extracted = Extraction.model_validate(response["output"]).check_input(group)
         records = {r["record_id"]: r for r in group["records"]}
         scope = group["entity_id"]
+        # rules/hybrid responses carry entity types per record (name key -> type).
+        types = response.get("types", {})
         for record in extracted.records:
             source = records[record.record_id]
             sources[record.record_id] = {**source, "entity_id": scope}
@@ -42,6 +44,9 @@ def build(responses, decisions=None):
                         entity["aliases"].append(name)
                     if record.record_id not in entity["record_ids"]:
                         entity["record_ids"].append(record.record_id)
+                    kind = types.get(record.record_id, {}).get(name_key(name))
+                    if kind and entity.get("semantic_type", "Object") == "Object":
+                        entity["semantic_type"] = kind
                     ids.append(eid)
                 rid = digest(("relationship", predicate))
                 relations.setdefault(

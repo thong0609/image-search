@@ -124,3 +124,11 @@ baseline (tăng điểm sai phạm vi), cần xem xét trước khi dùng.
 
 Người dùng chọn **phương án lai**. Bước tiếp theo (chưa làm): đưa trích theo luật + LLM
 schema đóng vào luồng offline/nạp dữ liệu, kèm xử lý tăng điểm sai phạm vi ở câu ngầm.
+
+## Tích hợp (nhánh `feature/hybrid-offline-extraction`)
+
+`run_parallel(mode=...)` hỗ trợ `llm` (cũ, giữ nguyên checkpoint), `rules` và `hybrid`; cả hai
+chế độ mới xuất đúng hợp đồng triple kèm type, nên build/chuẩn hóa/staging/publish không đổi.
+Admin chọn chế độ khi tạo job (`graph_mode`, mặc định `hybrid`); CLI `extract-many --mode`.
+Chế độ `rules` không gọi LLM ở cả chuẩn hóa. Quan hệ thuộc tập đóng chỉ khớp chính xác, không
+bị gộp vào tên quan hệ tự do cũ. Lệnh CLI `resolve` (chuẩn hóa thủ công) vẫn dùng LLM.
