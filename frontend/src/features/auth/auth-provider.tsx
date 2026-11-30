@@ -8,7 +8,6 @@ import {
   type ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import Link from "next/link";
 import {
   apiRequest,
   ApiError,
@@ -129,27 +128,4 @@ export function authMessage(error: unknown) {
     if (body?.error?.message) return body.error.message;
   }
   return "Không kết nối được máy chủ. Vui lòng thử lại.";
-}
-
-export function AccountNav() {
-  const { user, ready } = useAuth();
-  return (
-    <nav
-      aria-label="Tài khoản"
-      className="flex justify-end gap-4 border-b border-input px-6 py-3 text-sm"
-    >
-      <Link href="/">Tìm ảnh</Link>
-      {user?.role === "admin" && (
-        <>
-          <Link href="/admin">Quản trị</Link>
-          <Link href="/playground">Playground</Link>
-        </>
-      )}
-      {ready && (
-        <Link href={user ? "/account" : "/login"}>
-          {user?.display_name ?? "Đăng nhập"}
-        </Link>
-      )}
-    </nav>
-  );
 }
