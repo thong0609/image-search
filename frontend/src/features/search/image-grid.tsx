@@ -42,7 +42,7 @@ export function ImageGrid({ group, items, selected, onSelect }: Props) {
             >
               <span
                 style={{ aspectRatio: ratio(item) }}
-                className="block w-full overflow-hidden rounded-xl bg-muted group-focus-visible:ring-2 group-focus-visible:ring-ring group-aria-pressed:ring-4 group-aria-pressed:ring-primary"
+                className="block w-full overflow-hidden rounded-md bg-muted ring-offset-2 ring-offset-background group-focus-visible:ring-2 group-focus-visible:ring-ring group-aria-pressed:ring-[3px] group-aria-pressed:ring-gold"
               >
                 {/* eslint-disable-next-line @next/next/no-img-element -- backend đã tạo ảnh thu nhỏ */}
                 <img
@@ -50,13 +50,13 @@ export function ImageGrid({ group, items, selected, onSelect }: Props) {
                   alt={item.caption || item.title}
                   loading="lazy"
                   decoding="async"
-                  className="size-full object-cover transition-opacity group-hover:opacity-90"
+                  className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
                 />
               </span>
               <span className="mt-1.5 block truncate text-xs text-muted-foreground">
                 {item.source_name ?? "Kho ảnh"}
               </span>
-              <span className="block truncate text-sm group-hover:underline">
+              <span className="block truncate text-sm group-hover:underline group-aria-pressed:font-medium">
                 {item.title}
               </span>
             </button>
@@ -78,7 +78,7 @@ export function GridSkeleton() {
           style={{ flexGrow: value, flexBasis: `calc(${value} * var(--row))` }}
           className="min-w-[130px] animate-pulse motion-reduce:animate-none"
         >
-          <div style={{ aspectRatio: value }} className="rounded-xl bg-muted" />
+          <div style={{ aspectRatio: value }} className="rounded-md bg-muted" />
           <div className="mt-2 h-3 w-1/3 rounded bg-muted" />
           <div className="mt-2 h-3 w-2/3 rounded bg-muted" />
         </div>

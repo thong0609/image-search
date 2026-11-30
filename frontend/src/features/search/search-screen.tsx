@@ -1,10 +1,17 @@
 "use client";
 
-import { useCallback, useState, type ReactNode } from "react";
-import Link from "next/link";
+import { useCallback, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useInfiniteQuery } from "@tanstack/react-query";
+import {
+  ImageOff,
+  MessageCircleQuestion,
+  SlidersHorizontal,
+  TriangleAlert,
+} from "lucide-react";
+import { Brand } from "@/components/brand";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/page";
 import { apiRequest, ApiError, getSearchOwner } from "@/lib/api/client";
 import { GridSkeleton, ImageGrid } from "./image-grid";
 import { ImagePanel } from "./image-panel";
@@ -27,21 +34,6 @@ function errorMessage(error: unknown) {
   return "Không kết nối được máy chủ. Vui lòng thử lại.";
 }
 
-function Brand({ large = false }: { large?: boolean }) {
-  return (
-    <Link
-      href="/"
-      className={
-        large
-          ? "text-5xl font-semibold tracking-tight sm:text-6xl"
-          : "shrink-0 text-2xl font-semibold tracking-tight"
-      }
-    >
-      tìm<span className="text-primary">ảnh</span>
-    </Link>
-  );
-}
-
 export function SearchScreen() {
   const router = useRouter();
   const params = useSearchParams();
@@ -60,24 +52,31 @@ export function SearchScreen() {
 
 function Landing({ onSearch }: { onSearch: (query: string) => void }) {
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center gap-8 px-4 pb-32">
-      <h1>
-        <Brand large />
-      </h1>
-      <div className="w-full max-w-xl">
-        <SearchBox initial="" onSearch={onSearch} autoFocus />
+    <main className="mx-auto flex min-h-[calc(100dvh-3.5rem)] lg:min-h-dvh w-full max-w-3xl flex-col justify-center gap-8 px-4 pb-24">
+      <div className="space-y-4">
+        <h1 className="text-foreground">
+          <Brand large />
+        </h1>
+        <p className="max-w-[46ch] text-lg text-muted-foreground">
+          Tả bức ảnh bạn cần bằng một câu tiếng Việt: nơi chốn, người, vật, thời
+          điểm.
+        </p>
       </div>
-      <div className="flex max-w-3xl flex-wrap justify-center gap-2">
-        {EXAMPLES.map((example) => (
-          <button
-            key={example}
-            type="button"
-            onClick={() => onSearch(example)}
-            className="cursor-pointer rounded-full bg-muted px-4 py-2 text-left text-sm hover:bg-input focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            {example}
-          </button>
-        ))}
+      <SearchBox initial="" onSearch={onSearch} autoFocus large />
+      <div className="space-y-3">
+        <p className="text-sm text-muted-foreground">Thử một câu mẫu</p>
+        <div className="flex flex-col items-start gap-2">
+          {EXAMPLES.map((example) => (
+            <button
+              key={example}
+              type="button"
+              onClick={() => onSearch(example)}
+              className="cursor-pointer border-l-2 border-input py-1 pl-3 text-left text-[15px] transition-colors hover:border-primary hover:text-primary"
+            >
+              {example}
+            </button>
+          ))}
+        </div>
       </div>
     </main>
   );
@@ -97,6 +96,8 @@ function Results({ query, onSearch }: ResultsProps) {
     } else setSelected(key);
   };
   const filters = filtersFromParams(params);
+  const filterCount = Object.keys(filters).length;
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [owner] = useState(getSearchOwner);
   const {
     data: pages,
@@ -149,13 +150,27 @@ function Results({ query, onSearch }: ResultsProps) {
 
   return (
     <>
-      <header className="sticky top-0 z-10 flex items-center gap-4 border-b border-input bg-background px-4 py-4 sm:gap-8 sm:px-6">
-        <Brand />
+      <header className="sticky top-14 z-10 flex h-[72px] items-center gap-3 border-b border-input bg-background/95 px-4 backdrop-blur sm:px-6 lg:top-0">
         <div className="min-w-0 max-w-2xl flex-1">
           <SearchBox initial={query} onSearch={onSearch} />
         </div>
+        <Button
+          variant="outline"
+          className="h-12"
+          aria-expanded={filtersOpen}
+          aria-controls="search-filters"
+          onClick={() => setFiltersOpen((open) => !open)}
+        >
+          <SlidersHorizontal />
+          <span className="sr-only sm:not-sr-only">Bộ lọc</span>
+          {filterCount > 0 && (
+            <span className="grid size-5 place-items-center rounded-full bg-primary text-xs text-primary-foreground">
+              {filterCount}
+            </span>
+          )}
+        </Button>
       </header>
-      <SearchFilters />
+      {filtersOpen && <SearchFilters />}
       <div className="flex items-start gap-5 px-4 py-4 sm:px-6">
         <main className="min-w-0 flex-1" aria-busy={isFetching}>
           <div role="status" className="sr-only">
@@ -171,25 +186,27 @@ function Results({ query, onSearch }: ResultsProps) {
               <GridSkeleton />
             </>
           ) : error ? (
-            <Message title={errorMessage(error)}>
+            <EmptyState icon={TriangleAlert} title={errorMessage(error)}>
               <Button variant="outline" onClick={() => refetch()}>
                 Thử lại
               </Button>
-            </Message>
+            </EmptyState>
           ) : data?.question ? (
-            <Message title={data.question}>
-              <p className="text-muted-foreground">
-                Hãy viết lại câu tìm kiếm rõ hơn ở ô phía trên.
-              </p>
-            </Message>
+            <EmptyState
+              icon={MessageCircleQuestion}
+              title={data.question}
+              description="Hãy viết lại câu tìm kiếm rõ hơn ở ô phía trên."
+            />
           ) : items.length === 0 ? (
-            <Message title="Không có ảnh phù hợp." />
+            <EmptyState icon={ImageOff} title="Không có ảnh phù hợp." />
           ) : (
             <div className="space-y-10">
               {groups.map((group) => (
                 <section key={group.id} aria-label={group.label}>
                   {groups.length > 1 && (
-                    <h2 className="mb-3 text-lg">{group.label}</h2>
+                    <h2 className="mb-3 font-display text-xl font-semibold">
+                      {group.label}
+                    </h2>
                   )}
                   {group.approximate && (
                     <p className="mb-3 text-sm text-muted-foreground">
@@ -234,14 +251,5 @@ function Results({ query, onSearch }: ResultsProps) {
         )}
       </div>
     </>
-  );
-}
-
-function Message({ title, children }: { title: string; children?: ReactNode }) {
-  return (
-    <div className="mx-auto flex max-w-xl flex-col items-center gap-4 py-20 text-center">
-      <p className="text-lg">{title}</p>
-      {children}
-    </div>
   );
 }

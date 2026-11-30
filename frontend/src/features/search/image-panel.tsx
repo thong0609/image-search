@@ -1,7 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, ExternalLink, X } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  ExternalLink,
+  X,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { mediaRequest } from "@/lib/api/client";
 import { authMessage } from "@/features/auth/auth-provider";
 import type { SearchItem } from "./types";
@@ -11,9 +18,6 @@ type Props = {
   onClose: () => void;
   onMove: (step: 1 | -1) => void;
 };
-
-const iconButton =
-  "grid size-10 cursor-pointer place-items-center rounded-full hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring";
 
 export function ImagePanel({ item, onClose, onMove }: Props) {
   const close = useRef<HTMLButtonElement>(null);
@@ -73,41 +77,44 @@ export function ImagePanel({ item, onClose, onMove }: Props) {
   return (
     <aside
       aria-label="Chi tiết ảnh"
-      className="fixed inset-0 z-20 overflow-y-auto bg-background lg:sticky lg:inset-auto lg:top-[81px] lg:z-0 lg:h-[calc(100dvh-97px)] lg:w-[40%] lg:shrink-0 lg:rounded-2xl lg:border lg:border-input"
+      className="fixed inset-0 z-40 overflow-y-auto bg-surface lg:sticky lg:inset-auto lg:top-[88px] lg:z-0 lg:h-[calc(100dvh-104px)] lg:w-[40%] lg:shrink-0 lg:rounded-xl lg:border lg:border-t-[3px] lg:border-input lg:border-t-gold lg:shadow-xs"
     >
-      <div className="sticky top-0 z-10 flex items-center justify-between bg-background/95 px-3 py-2">
+      <div className="sticky top-0 z-10 flex items-center justify-between bg-surface/95 px-3 py-2">
         <span className="truncate pl-2 text-sm text-muted-foreground">
           {item.source_name ?? "Kho ảnh"}
         </span>
         <span className="flex shrink-0">
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             aria-label="Ảnh trước"
             onClick={() => onMove(-1)}
-            className={iconButton}
           >
-            <ChevronLeft size={20} />
-          </button>
-          <button
+            <ChevronLeft />
+          </Button>
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             aria-label="Ảnh sau"
             onClick={() => onMove(1)}
-            className={iconButton}
           >
-            <ChevronRight size={20} />
-          </button>
-          <button
+            <ChevronRight />
+          </Button>
+          <Button
             ref={close}
             type="button"
+            variant="ghost"
+            size="icon"
             aria-label="Đóng"
             onClick={onClose}
-            className={iconButton}
           >
-            <X size={20} />
-          </button>
+            <X />
+          </Button>
         </span>
       </div>
-      <div className="grid min-h-60 place-items-center bg-muted">
+      <div className="grid min-h-60 place-items-center bg-foreground">
         {/* eslint-disable-next-line @next/next/no-img-element -- ảnh gốc do backend phục vụ */}
         <img
           key={item.id}
@@ -125,18 +132,13 @@ export function ImagePanel({ item, onClose, onMove }: Props) {
       </div>
       <div className="space-y-4 p-5">
         {error && (
-          <p role="alert" className="text-red-700">
+          <p role="alert" className="text-danger">
             {error}
           </p>
         )}
-        <button
-          className="rounded-full bg-primary px-5 py-2 text-primary-foreground disabled:opacity-50"
-          onClick={download}
-          disabled={downloading}
-        >
-          {downloading ? "Đang tải…" : "Tải ảnh"}
-        </button>
-        <h2 className="text-xl">{item.title}</h2>
+        <h2 className="font-display text-2xl leading-snug font-semibold">
+          {item.title}
+        </h2>
         {item.caption && <p className="leading-relaxed">{item.caption}</p>}
         {item.width && item.height && (
           <p className="text-sm text-muted-foreground">
@@ -148,11 +150,17 @@ export function ImagePanel({ item, onClose, onMove }: Props) {
             href={item.source_url}
             target="_blank"
             rel="noreferrer"
-            className="inline-flex h-10 items-center gap-2 rounded-full bg-primary px-5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+            className="inline-flex items-center gap-1.5 text-sm text-primary underline"
           >
-            Xem trang nguồn <ExternalLink size={15} />
+            Xem trang nguồn <ExternalLink size={14} />
           </a>
         )}
+        <div>
+          <Button className="w-full" onClick={download} disabled={downloading}>
+            <Download />
+            {downloading ? "Đang tải…" : "Tải ảnh"}
+          </Button>
+        </div>
       </div>
     </aside>
   );
