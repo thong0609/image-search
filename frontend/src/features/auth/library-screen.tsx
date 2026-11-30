@@ -1,10 +1,21 @@
 "use client";
 import { useState } from "react";
-import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiRequest } from "@/lib/api/client";
+import { ImageOff, Trash2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useAuth, authMessage } from "./auth-provider";
+import { Card } from "@/components/ui/card";
+import {
+  Alert,
+  EmptyState,
+  Loading,
+  Page,
+  PageHeader,
+} from "@/components/ui/page";
+import { Pagination } from "@/components/ui/pagination";
+import { apiRequest } from "@/lib/api/client";
+import { authMessage } from "./auth-provider";
+import { RequireAdmin } from "./require-admin";
 type Item = {
   id: string;
   title: string;
@@ -13,17 +24,11 @@ type Item = {
   current_version: number | null;
 };
 export function LibraryScreen() {
-  const { user, ready } = useAuth();
-  if (!ready) return <p className="p-8">Đang kiểm tra tài khoản…</p>;
-  if (!user)
-    return (
-      <p className="p-8">
-        <Link href="/login?returnTo=/admin/images">Đăng nhập để quản trị</Link>
-      </p>
-    );
-  if (user.role !== "admin")
-    return <p className="p-8">Bạn không có quyền quản trị.</p>;
-  return <Library />;
+  return (
+    <RequireAdmin returnTo="/admin/images">
+      <Library />
+    </RequireAdmin>
+  );
 }
 function Library() {
   const [cursor, setCursor] = useState<string | null>(null);
@@ -56,73 +61,84 @@ function Library() {
     }
   }
   return (
-    <main className="mx-auto max-w-6xl space-y-6 px-5 py-10">
-      <h1 className="text-3xl font-semibold">Quản trị kho ảnh</h1>
-      <nav className="flex gap-5 border-b pb-4">
-        <Link href="/admin">Tài khoản</Link>
-        <Link href="/admin/images">Kho ảnh</Link>
-        <Link href="/admin/imports">Nhập CSV</Link>
-      </nav>
-      <p className="text-muted-foreground">
-        Ảnh đã gỡ không còn xuất hiện trong kết quả mới và không thể xem hoặc
-        tải từ website.
-      </p>
-      {message && <p role="status">{message}</p>}
-      {error && <p role="alert">{authMessage(error)}</p>}
+    <Page>
+      <PageHeader
+        title="Kho ảnh"
+        description="Ảnh đã gỡ không còn xuất hiện trong kết quả mới và không thể xem hoặc tải từ website."
+      />
+      {message && <Alert>{message}</Alert>}
+      {error && (
+        <Alert role="alert" tone="danger">
+          {authMessage(error)}
+        </Alert>
+      )}
       {isPending ? (
-        <p>Đang tải kho ảnh…</p>
+        <Loading>Đang tải kho ảnh…</Loading>
+      ) : data && !data.items.length ? (
+        <Card>
+          <EmptyState icon={ImageOff} title="Kho chưa có ảnh nào." />
+        </Card>
       ) : (
-        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
           {data?.items.map((item) => (
-            <article
+            <Card
               key={item.id}
-              className="overflow-hidden rounded-xl border border-input"
+              className="flex flex-col overflow-hidden transition-shadow hover:shadow-md"
             >
-              {item.lifecycle === "active" && (
-                <>
-                  {/* eslint-disable-next-line @next/next/no-img-element -- thumbnail served by API */}
+              <div className="grid aspect-[4/3] place-items-center bg-muted text-muted-foreground">
+                {item.lifecycle === "active" ? (
+                  // eslint-disable-next-line @next/next/no-img-element -- thumbnail served by API
                   <img
                     src={`/v1/images/${item.id}/thumbnail`}
                     alt={item.title}
-                    className="h-40 w-full object-cover"
+                    className="size-full object-cover"
                     loading="lazy"
                   />
-                </>
-              )}
-              <div className="space-y-3 p-4">
-                <h2>{item.title}</h2>
-                <p className="text-sm text-muted-foreground">
-                  {item.lifecycle === "active" ? "Đang công bố" : "Đã gỡ"} ·
-                  phiên bản {item.current_version}
+                ) : (
+                  <ImageOff aria-hidden className="size-8" />
+                )}
+              </div>
+              <div className="flex-1 p-4">
+                <h2
+                  className="line-clamp-2 text-sm font-medium"
+                  title={item.title}
+                >
+                  {item.title}
+                </h2>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  Phiên bản {item.current_version}
                 </p>
+              </div>
+              <div className="flex items-center justify-between gap-2 border-t border-input/70 py-2 pr-2 pl-4">
+                <Badge
+                  tone={item.lifecycle === "active" ? "success" : "neutral"}
+                >
+                  {item.lifecycle === "active" ? "Đang công bố" : "Đã gỡ"}
+                </Badge>
                 <Button
-                  variant="outline"
+                  variant="danger"
+                  size="sm"
                   disabled={busy || item.lifecycle !== "active"}
                   onClick={() => remove(item)}
                 >
+                  <Trash2 />
                   Gỡ khỏi kho
                 </Button>
               </div>
-            </article>
+            </Card>
           ))}
         </div>
       )}
-      <div className="flex gap-3">
-        <Button
-          variant="outline"
-          disabled={!cursor}
-          onClick={() => setCursor(null)}
-        >
-          Về đầu
-        </Button>
-        <Button
-          variant="outline"
-          disabled={!data?.next_cursor}
-          onClick={() => setCursor(data?.next_cursor ?? null)}
-        >
-          Trang sau
-        </Button>
-      </div>
-    </main>
+      <Card className="[&>div]:border-0">
+        <Pagination
+          previousLabel="Về đầu"
+          nextLabel="Trang sau"
+          hasPrevious={!!cursor}
+          hasNext={!!data?.next_cursor}
+          onPrevious={() => setCursor(null)}
+          onNext={() => setCursor(data?.next_cursor ?? null)}
+        />
+      </Card>
+    </Page>
   );
 }

@@ -2,33 +2,23 @@
 
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import Link from "next/link";
+import { UserPlus, X } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardHeader } from "@/components/ui/card";
+import { Field, Input, Select } from "@/components/ui/field";
+import { Alert, Loading, Page, PageHeader } from "@/components/ui/page";
+import { Pagination } from "@/components/ui/pagination";
+import { Table } from "@/components/ui/table";
 import { apiRequest } from "@/lib/api/client";
-import { useAuth, authMessage, type Account } from "./auth-provider";
-import { fieldClass } from "./account-screen";
+import { authMessage, type Account } from "./auth-provider";
+import { RequireAdmin } from "./require-admin";
 
 export function AdminScreen() {
-  const { user, ready } = useAuth();
-  if (!ready) return <p className="p-8">Đang kiểm tra tài khoản…</p>;
-  if (!user)
-    return (
-      <p className="p-8">
-        <Link href="/login?returnTo=/admin">Đăng nhập để quản trị</Link>
-      </p>
-    );
-  if (user.role !== "admin")
-    return <p className="p-8">Bạn không có quyền quản trị.</p>;
   return (
-    <main className="mx-auto max-w-6xl space-y-8 px-5 py-10">
-      <h1 className="text-3xl font-semibold">Quản trị</h1>
-      <nav className="flex gap-5 border-b pb-4">
-        <Link href="/admin">Tài khoản</Link>
-        <Link href="/admin/images">Kho ảnh</Link>
-        <Link href="/admin/imports">Nhập CSV</Link>
-      </nav>
+    <RequireAdmin returnTo="/admin">
       <Users />
-    </main>
+    </RequireAdmin>
   );
 }
 
@@ -37,6 +27,7 @@ function Users() {
   const [cursor, setCursor] = useState<string | null>(null);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
   const { data, error, isPending } = useQuery({
     queryKey: ["admin-users", cursor],
     queryFn: () =>
@@ -78,94 +69,101 @@ function Users() {
     }
   }
   return (
-    <>
-      <section className="rounded-xl border border-input p-5">
-        <h2 className="mb-5 text-xl">Cấp tài khoản</h2>
-        <form
-          onSubmit={create}
-          className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
-        >
-          <label>
-            Họ tên
-            <input
-              className={fieldClass}
-              name="display_name"
-              required
-              maxLength={100}
-            />
-          </label>
-          <label>
-            Email
-            <input
-              className={fieldClass}
-              name="email"
-              type="email"
-              required
-              maxLength={254}
-            />
-          </label>
-          <label>
-            Mật khẩu ban đầu
-            <input
-              className={fieldClass}
-              name="initial_password"
-              type="password"
-              autoComplete="new-password"
-              minLength={12}
-              maxLength={1024}
-              required
-            />
-          </label>
-          <label>
-            Vai trò
-            <select className={fieldClass} name="role">
-              <option value="user">Người dùng</option>
-              <option value="admin">Quản trị viên</option>
-            </select>
-          </label>
-          <Button disabled={busy}>Tạo tài khoản</Button>
-        </form>
-      </section>
-      {message && <p role="status">{message}</p>}
-      {error && <p role="alert">{authMessage(error)}</p>}
-      {isPending ? (
-        <p>Đang tải…</p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left">
-            <caption className="mb-4 text-left text-xl">
-              Danh sách tài khoản
-            </caption>
-            <thead>
-              <tr>
-                {["Tên / email", "Vai trò", "Trạng thái", "Thao tác"].map(
-                  (label) => (
-                    <th key={label} className="border-b p-3">
-                      {label}
-                    </th>
-                  ),
-                )}
-              </tr>
-            </thead>
-            <tbody>
-              {data?.items.map((account) => (
-                <tr key={account.id}>
-                  <td className="border-b p-3">
-                    {account.display_name}
-                    <br />
-                    <span className="text-sm text-muted-foreground">
-                      {account.email}
+    <Page>
+      <PageHeader
+        title="Người dùng"
+        description="Cấp tài khoản, đổi vai trò và khóa quyền truy cập."
+        actions={
+          <Button
+            variant={creating ? "outline" : "default"}
+            aria-expanded={creating}
+            onClick={() => setCreating(!creating)}
+          >
+            {creating ? <X /> : <UserPlus />}
+            {creating ? "Đóng" : "Cấp tài khoản"}
+          </Button>
+        }
+      />
+      {creating && (
+        <Card>
+          <CardHeader title="Tài khoản mới" />
+          <form onSubmit={create} className="grid gap-4 p-5 sm:grid-cols-2">
+            <Field label="Họ tên">
+              <Input name="display_name" required maxLength={100} />
+            </Field>
+            <Field label="Email">
+              <Input name="email" type="email" required maxLength={254} />
+            </Field>
+            <Field label="Mật khẩu ban đầu" hint="Ít nhất 12 ký tự.">
+              <Input
+                name="initial_password"
+                type="password"
+                autoComplete="new-password"
+                minLength={12}
+                maxLength={1024}
+                required
+              />
+            </Field>
+            <Field label="Vai trò">
+              <Select name="role">
+                <option value="user">Người dùng</option>
+                <option value="admin">Quản trị viên</option>
+              </Select>
+            </Field>
+            <div className="sm:col-span-2">
+              <Button disabled={busy}>Tạo tài khoản</Button>
+            </div>
+          </form>
+        </Card>
+      )}
+      {message && <Alert>{message}</Alert>}
+      {error && (
+        <Alert role="alert" tone="danger">
+          {authMessage(error)}
+        </Alert>
+      )}
+      <Card className="overflow-hidden">
+        <CardHeader title="Danh sách tài khoản" />
+        {isPending ? (
+          <Loading>Đang tải…</Loading>
+        ) : (
+          <Table
+            label="Danh sách tài khoản"
+            columns={["Người dùng", "Vai trò", "Trạng thái", ""]}
+          >
+            {data?.items.map((account) => (
+              <tr key={account.id}>
+                <td>
+                  <div className="flex items-center gap-3">
+                    <span
+                      aria-hidden
+                      className="grid size-9 shrink-0 place-items-center rounded-full bg-muted text-sm font-semibold"
+                    >
+                      {account.display_name.trim().charAt(0).toUpperCase()}
                     </span>
-                  </td>
-                  <td className="border-b p-3">
+                    <div>
+                      <p className="font-medium">{account.display_name}</p>
+                      <p className="text-muted-foreground">{account.email}</p>
+                    </div>
+                  </div>
+                </td>
+                <td>
+                  <Badge tone={account.role === "admin" ? "accent" : "neutral"}>
                     {account.role === "admin" ? "Quản trị viên" : "Người dùng"}
-                  </td>
-                  <td className="border-b p-3">
+                  </Badge>
+                </td>
+                <td>
+                  <Badge
+                    tone={account.status === "active" ? "success" : "danger"}
+                  >
                     {account.status === "active" ? "Hoạt động" : "Đã khóa"}
-                  </td>
-                  <td className="space-x-2 border-b p-3">
+                  </Badge>
+                </td>
+                <td>
+                  <div className="flex justify-end gap-1">
                     <Button
-                      variant="outline"
+                      variant="ghost"
+                      size="sm"
                       disabled={busy}
                       onClick={() => {
                         if (
@@ -181,7 +179,10 @@ function Users() {
                       Đổi vai trò
                     </Button>
                     <Button
-                      variant="outline"
+                      variant={
+                        account.status === "active" ? "danger" : "outline"
+                      }
+                      size="sm"
                       disabled={busy}
                       onClick={() => {
                         if (
@@ -199,29 +200,21 @@ function Users() {
                     >
                       {account.status === "active" ? "Khóa" : "Mở khóa"}
                     </Button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <div className="flex gap-3">
-        <Button
-          variant="outline"
-          disabled={!cursor}
-          onClick={() => setCursor(null)}
-        >
-          Về đầu
-        </Button>
-        <Button
-          variant="outline"
-          disabled={!data?.next_cursor}
-          onClick={() => setCursor(data?.next_cursor ?? null)}
-        >
-          Trang sau
-        </Button>
-      </div>
-    </>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </Table>
+        )}
+        <Pagination
+          previousLabel="Về đầu"
+          nextLabel="Trang sau"
+          hasPrevious={!!cursor}
+          hasNext={!!data?.next_cursor}
+          onPrevious={() => setCursor(null)}
+          onNext={() => setCursor(data?.next_cursor ?? null)}
+        />
+      </Card>
+    </Page>
   );
 }

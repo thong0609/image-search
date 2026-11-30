@@ -1,14 +1,36 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Upload, Pause, Play, LoaderCircle } from "lucide-react";
-import { apiRequest } from "@/lib/api/client";
+import {
+  ChevronDown,
+  CircleCheck,
+  FileUp,
+  Inbox,
+  LoaderCircle,
+  Pause,
+  Play,
+  Send,
+  Upload,
+  X,
+} from "lucide-react";
+import { Badge, type Tone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { useAuth, authMessage } from "./auth-provider";
-import { fieldClass } from "./account-screen";
+import { Card, CardHeader } from "@/components/ui/card";
+import { Field, Input, Select } from "@/components/ui/field";
+import {
+  Alert,
+  EmptyState,
+  Loading,
+  Page,
+  PageHeader,
+} from "@/components/ui/page";
+import { Pagination } from "@/components/ui/pagination";
+import { Table } from "@/components/ui/table";
+import { apiRequest } from "@/lib/api/client";
+import { authMessage } from "./auth-provider";
 import { OfflineFlow, OfflineFlowIntro } from "./offline-flow";
+import { RequireAdmin } from "./require-admin";
 
 export type Batch = {
   pipeline?: Record<string, Record<string, number>>;
@@ -81,6 +103,18 @@ const labels: Record<string, string> = {
   pausing: "Đang tạm dừng",
   cancelled: "Đã hủy",
 };
+const tones: Record<string, Tone> = {
+  running: "info",
+  ready_to_publish: "info",
+  succeeded: "success",
+  completed_with_errors: "warning",
+  paused: "warning",
+  pausing: "warning",
+  failed: "danger",
+};
+function StatusBadge({ status }: { status: string }) {
+  return <Badge tone={tones[status]}>{labels[status] || status}</Badge>;
+}
 const stages: Record<string, string> = {
   images: "Tải và mã hóa ảnh",
   images_graph: "Tải ảnh, embedding và trích xuất graph song song",
@@ -110,17 +144,11 @@ const reasons: Record<string, string> = {
 };
 
 export function ImportsScreen() {
-  const { user, ready } = useAuth();
-  if (!ready) return <p className="p-8">Đang kiểm tra tài khoản…</p>;
-  if (!user)
-    return (
-      <p className="p-8">
-        <Link href="/login?returnTo=/admin/imports">Đăng nhập để nhập ảnh</Link>
-      </p>
-    );
-  if (user.role !== "admin")
-    return <p className="p-8">Bạn không có quyền quản trị.</p>;
-  return <Imports />;
+  return (
+    <RequireAdmin returnTo="/admin/imports">
+      <Imports />
+    </RequireAdmin>
+  );
 }
 function Imports() {
   const cache = useQueryClient();
@@ -241,44 +269,41 @@ function Imports() {
     }
   }
   return (
-    <main className="mx-auto max-w-6xl space-y-8 px-5 py-9">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <p className="mb-2 text-sm text-muted-foreground">
-            Quản trị / Dữ liệu
-          </p>
-          <h1 className="text-3xl font-semibold tracking-tight">
-            Nhập dữ liệu
-          </h1>
-          <p className="mt-2 text-muted-foreground">
-            Theo dõi toàn bộ lượt nhập theo số bản ghi đã xử lý.
-          </p>
-        </div>
-        <nav className="flex gap-4 text-sm">
-          <Button className="gap-2" onClick={() => setUploadOpen(!uploadOpen)}>
-            <Upload className="size-4" />
-            Nhập dữ liệu mới
+    <Page>
+      <PageHeader
+        title="Nhập dữ liệu"
+        description="Theo dõi toàn bộ lượt nhập theo số bản ghi đã xử lý."
+        actions={
+          <Button
+            variant={uploadOpen ? "outline" : "default"}
+            aria-expanded={uploadOpen}
+            onClick={() => setUploadOpen(!uploadOpen)}
+          >
+            {uploadOpen ? <X /> : <Upload />}
+            {uploadOpen ? "Đóng" : "Nhập dữ liệu mới"}
           </Button>
-          <Link href="/admin">Tài khoản</Link>
-          <Link href="/admin/images">Kho ảnh</Link>
-          <Link href="/">Tìm ảnh</Link>
-        </nav>
-      </header>
+        }
+      />
       {(error || history.error || details.error) && (
-        <p
-          role="alert"
-          className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-800"
-        >
+        <Alert role="alert" tone="danger">
           {error || "Không tải được tiến độ. Đang thử kết nối lại…"}
-        </p>
+        </Alert>
       )}
-      {!report && <OfflineFlowIntro />}
       {(uploadOpen || history.data?.items.length === 0) && (
-        <section className="rounded-2xl border border-input p-5 sm:p-6">
-          <h2 className="mb-4 text-lg font-semibold">Thêm dữ liệu</h2>
-          <div className="grid gap-5 md:grid-cols-[1fr_240px]">
-            <label className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-input bg-muted/30 p-6 text-center">
-              <Upload className="size-6 text-muted-foreground" />
+        <Card>
+          <CardHeader
+            title="Thêm dữ liệu"
+            description="Chỉ nhập dòng approve=yes."
+          />
+          <div className="grid gap-5 p-5 md:grid-cols-[1fr_300px]">
+            <label className="flex min-h-48 cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-input bg-muted/30 p-6 text-center transition-colors focus-within:border-ring hover:border-primary/50 hover:bg-primary/5">
+              <span className="grid size-12 place-items-center rounded-full bg-primary/8 text-primary">
+                {files.length ? (
+                  <CircleCheck className="size-6" />
+                ) : (
+                  <FileUp className="size-6" />
+                )}
+              </span>
               <span className="font-medium">Chọn một hoặc nhiều file CSV</span>
               <span className="text-sm text-muted-foreground">
                 {files.length
@@ -298,11 +323,9 @@ function Imports() {
                 }}
               />
             </label>
-            <div className="space-y-3">
-              <label className="block text-sm">
-                Kho nhận ảnh
-                <select
-                  className={fieldClass}
+            <div className="space-y-4">
+              <Field label="Kho nhận ảnh">
+                <Select
                   value={collection}
                   disabled={busy}
                   onChange={(e) => {
@@ -315,11 +338,12 @@ function Imports() {
                       {c.name}
                     </option>
                   ))}
-                </select>
-              </label>
-              <label className="flex items-start gap-2 text-sm">
+                </Select>
+              </Field>
+              <label className="flex cursor-pointer items-center gap-2 text-sm">
                 <input
                   type="checkbox"
+                  className="size-4 accent-primary"
                   checked={graph}
                   disabled={busy}
                   onChange={(e) => {
@@ -330,10 +354,8 @@ function Imports() {
                 Trích xuất và dùng graph để tìm kiếm
               </label>
               {graph && (
-                <label className="text-sm">
-                  Chế độ trích xuất
-                  <select
-                    className={fieldClass}
+                <Field label="Chế độ trích xuất">
+                  <Select
                     value={graphMode}
                     disabled={busy}
                     onChange={(e) => {
@@ -343,57 +365,51 @@ function Imports() {
                   >
                     <option value="hybrid">Lai: luật + LLM bổ sung</option>
                     <option value="rules">Chỉ theo luật (không gọi LLM)</option>
-                  </select>
-                </label>
+                  </Select>
+                </Field>
               )}
               <p className="text-xs text-muted-foreground">
-                Chỉ nhập dòng approve=yes.{" "}
                 {graph && graphMode === "hybrid"
                   ? "Chế độ lai có gọi API tính phí."
                   : "Không gọi API tính phí."}
               </p>
+              <details className="text-sm">
+                <summary className="cursor-pointer text-muted-foreground">
+                  Cấu hình xử lý
+                </summary>
+                <Field label="Số worker" className="mt-3">
+                  <Input
+                    type="number"
+                    min={1}
+                    max={32}
+                    value={workers}
+                    disabled={busy}
+                    onChange={(e) => {
+                      setWorkers(Number(e.target.value));
+                      setKey(crypto.randomUUID());
+                    }}
+                  />
+                </Field>
+              </details>
             </div>
           </div>
-          <details className="mt-4 text-sm">
-            <summary className="cursor-pointer text-muted-foreground">
-              Cấu hình xử lý
-            </summary>
-            <div className="mt-3 grid gap-4 sm:grid-cols-2">
-              <label>
-                Số worker
-                <input
-                  className={fieldClass}
-                  type="number"
-                  min={1}
-                  max={32}
-                  value={workers}
-                  disabled={busy}
-                  onChange={(e) => {
-                    setWorkers(Number(e.target.value));
-                    setKey(crypto.randomUUID());
-                  }}
-                />
-              </label>
-            </div>
-          </details>
           {preview && (
-            <div className="mt-4 rounded-xl bg-muted/40 p-4 text-sm">
+            <div className="mx-5 mb-5 rounded-lg bg-muted/50 p-4 text-sm">
               <p>
-                <strong>{number(preview.total)}</strong> bản ghi ·{" "}
-                {number(preview.counts.pending || 0)} hợp lệ ·{" "}
-                {number(preview.counts.skipped || 0)} bỏ qua ·{" "}
+                <strong>{number(preview.total)}</strong> bản ghi:{" "}
+                {number(preview.counts.pending || 0)} hợp lệ,{" "}
+                {number(preview.counts.skipped || 0)} bỏ qua,{" "}
                 {number(preview.counts.failed || 0)} lỗi
               </p>
               {preview.errors.slice(0, 5).map((e, i) => (
-                <p key={i} className="mt-1 text-red-700">
+                <p key={i} className="mt-1 text-danger">
                   Dòng {e.line}: {e.message}
                 </p>
               ))}
             </div>
           )}
-          <div className="mt-4 flex gap-3">
+          <div className="flex justify-end gap-2 border-t border-input/70 px-5 py-3">
             <Button
-              className="gap-2"
               variant="outline"
               disabled={busy || !files.length}
               onClick={() => upload(false)}
@@ -401,192 +417,170 @@ function Imports() {
               Kiểm tra dữ liệu
             </Button>
             <Button
-              className="gap-2"
               disabled={
                 busy || !preview || !files.length || workers < 1 || workers > 32
               }
               onClick={() => upload(true)}
             >
-              {busy && <LoaderCircle className="size-4 animate-spin" />}Bắt đầu
-              nhập
+              {busy && <LoaderCircle className="animate-spin" />}Bắt đầu nhập
             </Button>
           </div>
-        </section>
+        </Card>
       )}
       {report ? (
-        <section
-          className="space-y-5 rounded-2xl border border-input p-5 sm:p-6"
-          aria-live="polite"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <h2 className="text-xl font-semibold">Tiến độ lượt nhập</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {new Date(report.created_at).toLocaleString("vi-VN")} ·{" "}
-                {report.file_count} nguồn dữ liệu
-              </p>
+        <>
+          <Card aria-live="polite">
+            <CardHeader
+              title={
+                <span className="flex flex-wrap items-center gap-3">
+                  Tiến độ lượt nhập
+                  <StatusBadge status={report.status} />
+                </span>
+              }
+              description={`${new Date(report.created_at).toLocaleString("vi-VN")}, ${report.file_count} nguồn dữ liệu`}
+              actions={
+                <>
+                  <Button
+                    size="sm"
+                    disabled={busy || !report.can_publish}
+                    onClick={() => control("publish")}
+                  >
+                    <Send />
+                    Công bố (Publish)
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy || !report.can_pause}
+                    onClick={() => control("pause")}
+                  >
+                    <Pause />
+                    Tạm dừng
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy || !report.can_resume}
+                    onClick={() => control("resume_only")}
+                    title="Chạy tiếp phần dang dở, giữ nguyên các bản ghi lỗi và số lần thử."
+                  >
+                    <Play />
+                    Chỉ tiếp tục
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy || !(report.can_retry ?? report.can_resume)}
+                    onClick={() => control("resume")}
+                  >
+                    <Play />
+                    Tiếp tục và thử lại lỗi
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    disabled={busy || !report.can_cancel}
+                    onClick={() => control("cancel")}
+                  >
+                    Hủy lượt nhập
+                  </Button>
+                </>
+              }
+            />
+            <div className="space-y-5 p-5">
+              {report.messages.map((m) => (
+                <Alert key={m} tone="warning">
+                  {reasons[m] || m}
+                </Alert>
+              ))}
+              <OfflineFlow report={report} />
             </div>
-            <span className="rounded-full bg-muted px-3 py-1.5 text-sm font-medium">
-              {labels[report.status] || report.status}
-            </span>
-          </div>
-          <OfflineFlow report={report} />
-          {report.messages.map((m) => (
-            <p
-              key={m}
-              role="status"
-              className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900"
-            >
-              {reasons[m] || m}
-            </p>
-          ))}
-          <div className="flex flex-wrap gap-3">
-            <Button
-              disabled={busy || !report.can_publish}
-              onClick={() => control("publish")}
-            >
-              Công bố (Publish)
-            </Button>
-            <Button
-              className="gap-2"
-              variant="outline"
-              disabled={busy || !report.can_pause}
-              onClick={() => control("pause")}
-            >
-              <Pause className="size-4" />
-              Tạm dừng
-            </Button>
-            <Button
-              className="gap-2"
-              disabled={busy || !report.can_resume}
-              onClick={() => control("resume_only")}
-              title="Chạy tiếp phần dang dở, giữ nguyên các bản ghi lỗi và số lần thử."
-            >
-              <Play className="size-4" />
-              Chỉ tiếp tục
-            </Button>
-            <Button
-              className="gap-2"
-              variant="outline"
-              disabled={busy || !(report.can_retry ?? report.can_resume)}
-              onClick={() => control("resume")}
-            >
-              <Play className="size-4" />
-              Tiếp tục và thử lại lỗi
-            </Button>
-            <Button
-              className="gap-2"
-              variant="outline"
-              disabled={busy || !report.can_cancel}
-              onClick={() => control("cancel")}
-            >
-              Hủy lượt nhập
-            </Button>
-          </div>
-          <div className="border-t pt-4">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-              <h3 className="font-medium">Bản ghi cần kiểm tra</h3>
-              <select
-                aria-label="Lọc bản ghi"
-                className="rounded-lg border border-input bg-background p-2 text-sm"
-                value={filter}
-                onChange={(e) => {
-                  setFilter(e.target.value);
-                  setOffset(0);
-                }}
-              >
-                {[
-                  "failed",
-                  "running",
-                  "pending",
-                  "skipped",
-                  "succeeded",
-                  "all",
-                ].map((s) => (
-                  <option key={s} value={s}>
-                    {s === "all" ? "Tất cả" : labels[s]}
-                  </option>
-                ))}
-              </select>
-            </div>
+          </Card>
+          <Card className="overflow-hidden">
+            <CardHeader
+              title="Bản ghi cần kiểm tra"
+              actions={
+                <Select
+                  aria-label="Lọc bản ghi"
+                  className="w-44"
+                  value={filter}
+                  onChange={(e) => {
+                    setFilter(e.target.value);
+                    setOffset(0);
+                  }}
+                >
+                  {[
+                    "failed",
+                    "running",
+                    "pending",
+                    "skipped",
+                    "succeeded",
+                    "all",
+                  ].map((s) => (
+                    <option key={s} value={s}>
+                      {s === "all" ? "Tất cả" : labels[s]}
+                    </option>
+                  ))}
+                </Select>
+              }
+            />
             {!report.items.length ? (
-              <p className="rounded-xl bg-muted/30 p-5 text-sm text-muted-foreground">
-                {filter === "failed"
-                  ? "Chưa có bản ghi lỗi."
-                  : "Không có bản ghi trong trạng thái này."}
-              </p>
+              <EmptyState
+                icon={Inbox}
+                title={
+                  filter === "failed"
+                    ? "Chưa có bản ghi lỗi."
+                    : "Không có bản ghi trong trạng thái này."
+                }
+              />
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead>
-                    <tr>
-                      {["Dòng", "Thực thể", "Trạng thái", "Chi tiết"].map(
-                        (t) => (
-                          <th
-                            key={t}
-                            className="border-b px-3 py-2 font-medium text-muted-foreground"
-                          >
-                            {t}
-                          </th>
-                        ),
-                      )}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {report.items.map((r) => (
-                      <tr key={r.id}>
-                        <td className="border-b px-3 py-3">{r.line}</td>
-                        <td className="border-b px-3 py-3">{r.entity_name}</td>
-                        <td className="border-b px-3 py-3">
-                          {labels[r.status] || r.status}
-                        </td>
-                        <td className="border-b px-3 py-3">
-                          {r.error || stages[r.stage || ""] || labels[r.status]}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+              <Table
+                label="Bản ghi cần kiểm tra"
+                columns={["Dòng", "Thực thể", "Trạng thái", "Chi tiết"]}
+              >
+                {report.items.map((r) => (
+                  <tr key={r.id}>
+                    <td>{r.line}</td>
+                    <td className="font-medium">{r.entity_name}</td>
+                    <td>
+                      <StatusBadge status={r.status} />
+                    </td>
+                    <td className="text-muted-foreground">
+                      {r.error || stages[r.stage || ""] || labels[r.status]}
+                    </td>
+                  </tr>
+                ))}
+              </Table>
             )}
             {report.item_total > 50 && (
-              <div className="mt-3 flex items-center justify-end gap-3 text-sm">
-                <span>
-                  {offset + 1}–{Math.min(offset + 50, report.item_total)} /{" "}
-                  {number(report.item_total)}
-                </span>
-                <Button
-                  className="gap-2"
-                  variant="outline"
-                  disabled={!offset}
-                  onClick={() => setOffset(Math.max(0, offset - 50))}
-                >
-                  Trước
-                </Button>
-                <Button
-                  className="gap-2"
-                  variant="outline"
-                  disabled={offset + 50 >= report.item_total}
-                  onClick={() => setOffset(offset + 50)}
-                >
-                  Sau
-                </Button>
-              </div>
+              <Pagination
+                summary={`${offset + 1}–${Math.min(offset + 50, report.item_total)} / ${number(report.item_total)}`}
+                hasPrevious={!!offset}
+                hasNext={offset + 50 < report.item_total}
+                onPrevious={() => setOffset(Math.max(0, offset - 50))}
+                onNext={() => setOffset(offset + 50)}
+              />
             )}
-          </div>
-          <div className="border-t pt-4">
+          </Card>
+          <Card>
             <button
+              type="button"
+              aria-expanded={audit}
               onClick={() => setAudit(!audit)}
-              className="text-sm text-muted-foreground underline underline-offset-4"
+              className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-5 py-4 text-sm font-medium hover:bg-muted/40"
             >
               {audit ? "Ẩn" : "Mở"} nhật ký kỹ thuật
+              <ChevronDown
+                aria-hidden
+                className={`size-4 transition-transform ${audit ? "rotate-180" : ""}`}
+              />
             </button>
             {audit && (
-              <div className="mt-3 space-y-3">
+              <div className="space-y-3 border-t border-input/70 p-5">
                 <p className="text-sm">
-                  {number(report.metrics.requests || 0)} request ·{" "}
-                  {number(report.metrics.api_errors || 0)} lỗi API (có retry) ·{" "}
-                  {number(report.metrics.input_tokens || 0)} token input ·{" "}
+                  {number(report.metrics.requests || 0)} request,{" "}
+                  {number(report.metrics.api_errors || 0)} lỗi API (có retry),{" "}
+                  {number(report.metrics.input_tokens || 0)} token input,{" "}
                   {number(report.metrics.output_tokens || 0)} token output
                 </p>
                 <p className="text-sm">
@@ -597,71 +591,67 @@ function Imports() {
                 <Audit key={active} ids={report.import_ids} />
               </div>
             )}
-          </div>
-        </section>
+          </Card>
+        </>
+      ) : history.isLoading ? (
+        <Loading>Đang tải tiến độ…</Loading>
       ) : (
-        <section className="rounded-2xl border border-dashed p-10 text-center text-muted-foreground">
-          {history.isLoading
-            ? "Đang tải tiến độ…"
-            : "Chưa có lượt nhập. Chọn dữ liệu để bắt đầu."}
-        </section>
+        <>
+          <Card>
+            <EmptyState
+              icon={Inbox}
+              title="Chưa có lượt nhập. Chọn dữ liệu để bắt đầu."
+            />
+          </Card>
+          <OfflineFlowIntro />
+        </>
       )}
       {!!history.data?.items.length && (
-        <section>
-          <h2 className="mb-3 text-lg font-semibold">Các lượt nhập</h2>
-          <div className="overflow-x-auto rounded-xl border">
-            <table className="w-full text-left text-sm">
-              <thead className="bg-muted/40">
-                <tr>
-                  {[
-                    "Thời gian",
-                    "Tổng bản ghi",
-                    "Đã embedding",
-                    "Đã trích xuất",
-                    "Lỗi",
-                    "Trạng thái",
-                    "",
-                  ].map((t, i) => (
-                    <th key={i} className="px-4 py-3 font-medium">
-                      {t}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {history.data.items.map((b) => (
-                  <tr
-                    key={b.batch_id}
-                    className={active === b.batch_id ? "bg-muted/20" : ""}
+        <Card className="overflow-hidden">
+          <CardHeader title="Các lượt nhập" />
+          <Table
+            label="Các lượt nhập"
+            columns={[
+              "Thời gian",
+              "Tổng bản ghi",
+              "Đã embedding",
+              "Đã trích xuất",
+              "Lỗi",
+              "Trạng thái",
+              "",
+            ]}
+          >
+            {history.data.items.map((b) => (
+              <tr
+                key={b.batch_id}
+                className={active === b.batch_id ? "bg-info-soft/60" : ""}
+              >
+                <td className="whitespace-nowrap">
+                  {new Date(b.created_at).toLocaleString("vi-VN")}
+                </td>
+                <td>{number(b.total)}</td>
+                <td>{number(b.prepared)}</td>
+                <td>{number(b.metrics.extracted_records || 0)}</td>
+                <td>{number(b.counts.failed || 0)}</td>
+                <td>
+                  <StatusBadge status={b.status} />
+                </td>
+                <td className="text-right">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-current={active === b.batch_id ? "true" : undefined}
+                    onClick={() => choose(b.batch_id)}
                   >
-                    <td className="border-t px-4 py-3">
-                      {new Date(b.created_at).toLocaleString("vi-VN")}
-                    </td>
-                    <td className="border-t px-4 py-3">{number(b.total)}</td>
-                    <td className="border-t px-4 py-3">{number(b.prepared)}</td>
-                    <td className="border-t px-4 py-3">
-                      {number(b.metrics.extracted_records || 0)}
-                    </td>
-                    <td className="border-t px-4 py-3">
-                      {number(b.counts.failed || 0)}
-                    </td>
-                    <td className="border-t px-4 py-3">{labels[b.status]}</td>
-                    <td className="border-t px-4 py-3">
-                      <button
-                        onClick={() => choose(b.batch_id)}
-                        className="font-medium underline underline-offset-4"
-                      >
-                        Xem
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
+                    Xem
+                  </Button>
+                </td>
+              </tr>
+            ))}
+          </Table>
+        </Card>
       )}
-    </main>
+    </Page>
   );
 }
 function Audit({ ids }: { ids: string[] }) {
@@ -680,9 +670,9 @@ function Audit({ ids }: { ids: string[] }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-3">
-        <select
+        <Select
           aria-label="Nguồn nhật ký"
-          className="rounded-lg border bg-background p-2 text-sm"
+          className="w-40"
           value={id}
           onChange={(e) => {
             setId(e.target.value);
@@ -694,10 +684,10 @@ function Audit({ ids }: { ids: string[] }) {
               Nguồn {i + 1}
             </option>
           ))}
-        </select>
-        <select
+        </Select>
+        <Select
           aria-label="Giai đoạn nhật ký"
-          className="rounded-lg border bg-background p-2 text-sm"
+          className="w-40"
           value={phase}
           onChange={(e) => {
             setPhase(e.target.value);
@@ -706,27 +696,29 @@ function Audit({ ids }: { ids: string[] }) {
         >
           <option value="extraction">Trích xuất</option>
           <option value="normalization">Chuẩn hóa</option>
-        </select>
+        </Select>
       </div>
       {error ? (
-        <p>Không tải được nhật ký.</p>
+        <Alert role="alert" tone="danger">
+          Không tải được nhật ký.
+        </Alert>
       ) : (
-        <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-muted/30 p-4 text-xs">
+        <pre className="max-h-96 overflow-auto rounded-lg bg-sidebar p-4 text-xs break-words whitespace-pre-wrap text-sidebar-foreground">
           {JSON.stringify(data?.items || [], null, 2)}
         </pre>
       )}
-      <div className="flex gap-3">
+      <div className="flex justify-end gap-2">
         <Button
-          className="gap-2"
           variant="outline"
+          size="sm"
           disabled={!offset}
           onClick={() => setOffset(Math.max(0, offset - 10))}
         >
           Trước
         </Button>
         <Button
-          className="gap-2"
           variant="outline"
+          size="sm"
           disabled={offset + 10 >= (data?.total_batches || 0)}
           onClick={() => setOffset(offset + 10)}
         >
