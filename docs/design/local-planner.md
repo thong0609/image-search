@@ -177,3 +177,41 @@ Ba câu thiếu gold nơi do ảnh nhãn không còn trong active corpus, không
 Artifacts: `var/verification/local-graph-dev/{results.jsonl,report.html,report.json}`.
 Chưa thay planner mặc định của website. Cần cải thiện xếp hạng scope và tách câu trước
 khi xem xét dùng thay nhánh LLM. Không train model hay dùng API trả phí ở lượt này.
+
+## Dependency parser experiment (separate from serving)
+
+Branch `experiment/dependency-graph-planner` adds optional `syntax-planner` dependencies
+(Stanza 1.12.0), `syntax_experiment.py` and a standalone evaluator. Serving does not
+import Stanza. Models stay under `var/models/stanza`; dependency graphs stay in RAM or
+ignored evaluation output, never in the production Neo4j graph.
+
+Setup:
+
+```bash
+uv sync --extra baseline --extra planner --extra syntax-planner
+uv run --extra syntax-planner python -c "import stanza; stanza.download('vi', model_dir='var/models/stanza', package='default_fast', processors='tokenize,pos,depparse')"
+uv run --extra baseline --extra planner --extra syntax-planner python scripts/evaluate_dependency_planner.py --output-dir var/verification/dependency-new
+```
+
+Pipeline uses CPU, 4 Torch threads, `default_fast` (no character LM), identity lemmas,
+no model downloads during evaluation. Unicode accents are retained for syntax mentions;
+removing them confuses cổng with công in công viên. Phrase matching retains ambiguous
+mentions instead of picking one. Registry aliases are exact, accent-sensitive diagnostic
+matches. No fuzzy/NER claim is made. `schema_paths` enumerates bounded directed paths
+on supplied semantic signatures; it is not yet used against the untyped production graph.
+All paths remain candidates; existence of a path is not proof of query meaning.
+
+31 dev queries were parsed. Hand annotations currently cover 13 attribute attachments
+across 6 queries, supplying subject mentions to isolate attachment behavior. This is
+not an end-to-end score and not an annotation of all 23 intent groups. The corrected
+experiment attached 11/13 correctly; initial accent-folded matching scored 8/13.
+CPU parser p50/p90/p95 were 75/96/99 ms after warmup, startup 3.6 seconds. Matching,
+graph execution and image retrieval are excluded from these parser timings. No paid
+calls or DB writes. Results and full token/dependency traces:
+`var/verification/dependency-planner-v2/report.html`.
+
+Remaining work before any serving trial: expand independent annotations to all intent
+groups; evaluate entity/target/scope extraction without gold mentions; curate a semantic
+type overlay with unknowns and relation signatures; evaluate schema-path disambiguation.
+No types are inferred into the production graph automatically and no unsupported graph
+facts are added. Parser quality alone does not establish multi-hop retrieval quality.
