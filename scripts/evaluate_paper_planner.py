@@ -30,6 +30,18 @@ from image_search.planner.paper.evaluation import summarize as interpretation_su
 from image_search.planner.paper.service import PaperFallback, boost
 from image_search.search import SearchService
 
+
+class GenerationView:
+    """The serving graph store, planning against another (experimental) generation."""
+
+    def __init__(self, graph, generation):
+        self._graph = graph
+        self.settings = graph.settings.model_copy(update={"open_generation": generation})
+
+    def __getattr__(self, name):
+        return getattr(self._graph, name)
+
+
 VARIANTS = ("baseline", "heuristic", "graph", "places", "paper", "integrated")
 
 
@@ -60,6 +72,9 @@ def main():
         "--gold", type=Path, default=Path("tests/fixtures/paper-gold-dev-multihop.json")
     )
     parser.add_argument("--annotations", type=Path, help="User literals: JSON {name: [literals]}")
+    parser.add_argument(
+        "--generation", help="Evaluate another graph generation (default: the serving one)"
+    )
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=False)
     settings = get_settings()
@@ -71,6 +86,8 @@ def main():
     try:
         service.load(True)
         engine, graph = service.engine, service.engine.graph_store
+        if args.generation:
+            graph = GenerationView(graph, args.generation)
         annotations = {k: list(v) for k, v in LITERALS.items()}
         if args.annotations:
             for k, v in json.loads(args.annotations.read_text()).items():
@@ -81,6 +98,8 @@ def main():
         )
         setup_ms = 1000 * (time.perf_counter() - started)
         service.paper, service.paper_pool = fallback, ThreadPoolExecutor(2, "paper-fallback")
+        # Keep the evaluated generation; still respect the flag (baseline runs with it off).
+        service.paper_fallback = lambda: fallback if service.paper_enabled() else None
         schema = fallback.schema
         with (args.output_dir / "type-corrections.csv").open("w", newline="") as f:
             writer = csv.DictWriter(f, ["old", "new", "rule", "name", "id"])
