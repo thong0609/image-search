@@ -18,6 +18,7 @@ from image_search.planner.paper.annotations import LITERALS
 from image_search.planner.paper.dependency import MemoryDependencyGraph
 from image_search.planner.paper.places import Gazetteer
 from image_search.planner.paper.planner import PaperPlanner
+from image_search.planner.paper.query import NameIndex
 from image_search.planner.paper.resources import Resources
 
 FAILED = {"unresolved", "empty", "error"}
@@ -67,6 +68,13 @@ class PaperFallback:
         self.lock = Lock()  # Stanza pipelines are not thread-safe
         self.resources = Resources(graph.driver, graph.settings.database, self.generation, qdrant)
         self.schema = self.resources.load_or_initialize(annotations or LITERALS)
+        self.resources.name_index = NameIndex(
+            self.resources.query(
+                "MATCH (n:OfflineEntity {generation:$g}) "
+                "RETURN n.id AS id, n.name_keys AS name_keys",
+                g=self.generation,
+            )
+        )
         self.places = Gazetteer(self.scope_texts(catalog))
         self.nlp = nlp or self.load_parser()
         self.planner = PaperPlanner(
