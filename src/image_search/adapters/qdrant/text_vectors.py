@@ -18,6 +18,7 @@ class QdrantTextVectors:
         self.dimensions = dimensions
         # Số point tối đa phải lấy thêm để đủ ảnh khác nhau (một ảnh có thể nhiều record).
         self.extra = 0
+        self.images = None  # ảnh có trong index text, đọc khi validate
 
     def query_filter(self, eligible=None, entity_ids=None):
         must = [
@@ -25,6 +26,9 @@ class QdrantTextVectors:
                 key="text_index_sha256", match=models.MatchValue(value=self.index_hash)
             )
         ]
+        # Tập ảnh hợp lệ chứa mọi ảnh của index thì không loại gì: bỏ danh sách id.
+        if eligible is not None and self.images is not None and eligible >= self.images:
+            eligible = None
         for key, values in (("image_id", eligible), ("entity_id", entity_ids)):
             if values is not None:
                 must.append(
@@ -103,6 +107,7 @@ class QdrantTextVectors:
                 "Vector text không khớp metadata; chạy image-search-qdrant --sync-text"
             )
         self.extra = len(documents) - len({r["image_id"] for r in documents})
+        self.images = frozenset(image for _, image, _ in seen)
 
     def search(self, vector, limit, eligible=None, entity_ids=None):
         """Điểm mỗi ảnh là record khớp nhất; trong phạm vi chỉ tính record của nơi đó."""
