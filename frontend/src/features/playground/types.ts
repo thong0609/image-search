@@ -38,7 +38,8 @@ export type RunResult = {
     status: string;
     plan: Plan | null;
     error_code: string | null;
-    model_requested: string;
+    model_requested: string | null;
+    route?: string;
     prompt_version: string;
     input_tokens: number | null;
     output_tokens: number | null;
@@ -50,6 +51,7 @@ export type RunResult = {
     message?: string;
     groups: Group[];
     trace: unknown[];
+    paper_fallback?: { mode: string; locations?: string[] };
   } | null;
   timing_ms: {
     planner: number;
