@@ -113,6 +113,8 @@ class PaperPlanner:
 
     def parse(self, text):
         words, offset = [], 0
+        # Separate final punctuation: the tokenizer otherwise splits "cổng." into "cổn" "g.".
+        text = re.sub(r"(?<=\w)([.,;:!?])(?=\s|$)", r" \1", text)
         for sentence in self.nlp(text).sentences:
             for w in sentence.words:
                 words.append(
