@@ -64,6 +64,24 @@ class PlaygroundService:
                 "latency_ms": (time.perf_counter() - started) * 1000,
                 **decision.metadata(),
             }
+        elif self.search.paper_enabled():
+            # No online planner: retrieval runs the paper fallback for plan=None.
+            planner = {
+                "text": text,
+                "status": "ok",
+                "plan": None,
+                "draft": None,
+                "error_code": None,
+                "model_requested": None,
+                "model_returned": None,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cached_input_tokens": 0,
+                "estimated_cost_usd": 0,
+                "latency_ms": (time.perf_counter() - started) * 1000,
+                **(decision.metadata() if decision else {}),
+                "route": "paper_fallback",
+            }
         else:
             with make_client(settings) as client:
                 if graph is not None:
@@ -109,7 +127,7 @@ class PlaygroundService:
         if mode == "search":
             # Planner lỗi vẫn tìm bằng nguyên câu để luôn có danh sách ảnh.
             ok = planner["status"] == "ok"
-            plan = QueryPlan.model_validate(planner["plan"]) if ok else None
+            plan = QueryPlan.model_validate(planner["plan"]) if ok and planner["plan"] else None
             if plan is not None and plan.needs_clarification:
                 result["execution"] = {
                     "status": "needs_clarification",
