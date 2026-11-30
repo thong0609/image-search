@@ -7,6 +7,7 @@ wrong scope can only reorder. Snapshot, gazetteer and parser are loaded once.
 """
 
 import logging
+import time
 from collections import defaultdict
 from threading import Lock
 
@@ -114,8 +115,10 @@ class PaperFallback:
 
     def scopes(self, text):
         """(tiers, details). Graph patterns need a relation or a record-level match."""
+        started = time.perf_counter()
         with self.lock:
             compiled, trace = self.planner.plan(text)
+        parsed = time.perf_counter()
         graph_scopes = set()
         if compiled:
             cypher, params = compiled
@@ -138,6 +141,10 @@ class PaperFallback:
             place_scopes=len(located),
             locations=[x["key"] for x in trace["stages"].get("locations", [])],
             spelling=trace["stages"].get("spelling", []),
+            timing_ms={
+                "parse": (parsed - started) * 1000,
+                "query": (time.perf_counter() - parsed) * 1000,
+            },
         )
         return tiers, details, trace, graph_scopes, located
 

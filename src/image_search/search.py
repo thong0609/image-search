@@ -279,6 +279,10 @@ class SearchService:
             tiers, details, _, graph_scopes, _ = pending.result(timeout=fallback.settings.timeout)
         except FutureTimeout:
             tiers, details, graph_scopes = [], {"mode": "timeout"}, set()
+        timing = result["timing_ms"]
+        timing["paper_pending"] = (time.perf_counter() - waited) * 1000
+        for name, value in details.get("timing_ms", {}).items():
+            timing[f"paper_{name}"] = value
         if any(tiers):
             fallback.rerank(result, tiers)
         if graph_scopes and tiers[0]:
