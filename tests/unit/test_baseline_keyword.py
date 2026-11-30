@@ -8,6 +8,7 @@ from image_search.retrieval.keyword import (  # noqa: E402
     build_documents,
     build_keyword_index,
     fuse_rankings,
+    keyword_coverage,
     keyword_search,
     prepare_bm25,
     tokenize,
@@ -96,3 +97,20 @@ def test_keyword_index_is_built_in_memory_from_records():
     records[0]["entity_name"] = "Tên mới"
     _, changed = build_keyword_index(records, ["a"], 1.2, 0.75)
     assert metadata["documents_sha256"] != changed["documents_sha256"]
+
+
+def test_keyword_coverage_weights_terms_by_idf_and_counts_unknown_terms():
+    docs = [{"image_id": "a", "text": "chợ hàn"}, {"image_id": "b", "text": "chợ"}]
+    index = prepare_bm25(docs, 1.2, 0.75)
+    assert keyword_coverage("chợ hàn", index)["a"] == pytest.approx(1)
+    idf = lambda df: math.log(1 + (2 - df + 0.5) / (df + 0.5))  # noqa: E731
+    assert keyword_coverage("chợ hàn", index)["b"] == pytest.approx(idf(2) / (idf(2) + idf(1)))
+    assert keyword_coverage("chợ xyz", index)["a"] == pytest.approx(idf(2) / (idf(2) + idf(0)))
+    assert keyword_coverage("xyz", index) == {}
+
+
+def test_keyword_coverage_ignores_request_filler_but_keeps_lookalike_words():
+    docs = [{"image_id": "a", "text": "cột cờ cổ"}, {"image_id": "b", "text": "khác"}]
+    index = prepare_bm25(docs, 1.2, 0.75)
+    assert keyword_coverage("Tìm ảnh cột cờ cổ có ở đâu", index)["a"] < 1
+    assert keyword_coverage("Cho tôi xem hình ảnh cột cờ cổ", index)["a"] == pytest.approx(1)

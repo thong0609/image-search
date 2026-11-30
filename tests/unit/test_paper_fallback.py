@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, Mock
 import pytest
 
 from image_search.planner.paper.resources import Resources
-from image_search.planner.paper.service import boost, combine
+from image_search.planner.paper.service import PaperFallback, boost, combine
 from image_search.search import SearchService
 
 
@@ -72,6 +72,7 @@ def service_without_models(tmp_path, monkeypatch, scopes):
         settings=SimpleNamespace(timeout=1),
         scopes=Mock(return_value=scopes),
         rerank=Mock(side_effect=lambda result, tiers: result["groups"][0]["results"].reverse()),
+        mark_strong=Mock(),
     )
     service.paper_fallback = Mock(return_value=fallback)
     service.paper_pool = ThreadPoolExecutor(1)
@@ -89,6 +90,30 @@ def test_fallback_reranks_only_when_no_plan(tmp_path, monkeypatch):
     service.paper_fallback.reset_mock()
     service.retrieve("ảnh", object())
     service.paper_fallback.assert_not_called()
+
+
+def test_mark_strong_tags_only_images_of_the_graph_scope():
+    holder = SimpleNamespace(graph=graph_with({"s1": {"b"}}))
+    result = {"groups": [{"results": [{"image_id": "a", "match": "related"}, {"image_id": "b"}]}]}
+    PaperFallback.mark_strong(holder, result, {"s1"})
+    assert result["groups"][0]["results"] == [
+        {"image_id": "a", "match": "related"},
+        {"image_id": "b", "match": "strong"},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("graph_scopes", "tiers", "marked"),
+    [({"s1"}, [{"s1"}], True), (set(), [{"s1"}], False), ({"s9"}, [set(), {"s1"}], False)],
+)
+def test_only_graph_evidence_makes_paper_scope_strong(
+    tmp_path, monkeypatch, graph_scopes, tiers, marked
+):
+    service, fallback = service_without_models(
+        tmp_path, monkeypatch, (tiers, {"mode": "x"}, None, graph_scopes, set())
+    )
+    service.retrieve("ảnh", None)
+    assert fallback.mark_strong.called is marked
 
 
 def test_failed_fallback_keeps_whole_query_order(tmp_path, monkeypatch):

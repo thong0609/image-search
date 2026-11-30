@@ -1,5 +1,7 @@
 export type SearchItem = {
   id: string;
+  /** strong: khớp nơi graph hoặc từ khóa; related: ảnh gần giống. */
+  match: "strong" | "related";
   title: string;
   caption: string;
   width: number | null;

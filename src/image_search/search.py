@@ -247,11 +247,14 @@ class SearchService:
 
         waited = time.perf_counter()
         try:
-            tiers, details, *_ = pending.result(timeout=fallback.settings.timeout)
+            tiers, details, _, graph_scopes, _ = pending.result(timeout=fallback.settings.timeout)
         except FutureTimeout:
-            tiers, details = [], {"mode": "timeout"}
+            tiers, details, graph_scopes = [], {"mode": "timeout"}, set()
         if any(tiers):
             fallback.rerank(result, tiers)
+        if graph_scopes and tiers[0]:
+            # Tầng đầu có bằng chứng graph (giao với địa danh nếu có).
+            fallback.mark_strong(result, tiers[0])
         result["paper_fallback"] = details
         result["timing_ms"]["paper_wait"] = (time.perf_counter() - waited) * 1000
 
@@ -302,12 +305,15 @@ class SearchService:
         for group in result["groups"]:
             scope = set(group.get("entity_scope") or [])
             items = []
-            for row in group["results"]:
+            # Ảnh khớp lên trước, giữ thứ hạng trong từng tầng; giao diện chèn vạch ngăn.
+            ranked = sorted(group["results"], key=lambda r: r.get("match") != "strong")
+            for row in ranked:
                 record = self.records_for(row["image_id"], scope)[0]
                 items.append(
                     {
                         "id": row["image_id"],
                         "record_id": record.get("record_id"),
+                        "match": row.get("match", "related"),
                         "title": record["entity_name"],
                         "caption": record.get("mo_ta") or "",
                         "width": record.get("actual_width"),

@@ -8,6 +8,7 @@ from image_search.api.v1.playground import get_playground
 from image_search.config import Settings
 from image_search.main import create_app
 from image_search.playground import PlaygroundBusy, PlaygroundService
+from image_search.retrieval.keyword import prepare_bm25
 from image_search.search import SearchService
 
 
@@ -113,6 +114,8 @@ def test_planner_only_does_not_load_encoder_or_retrieval(model):
 def listing_engine(strict):
     engine = Mock()
     engine.settings.list_size, engine.settings.top_k = 20, 100
+    engine.settings.keyword_match_coverage = 0.75
+    engine.keyword = prepare_bm25([{"image_id": "image2", "text": "Cửa hàng C"}], 1.2, 0.75)
     engine.execute.return_value = strict
     engine.search.return_value = [{"image_id": "image2", "score": 0.1}]
     engine.catalog.records = {

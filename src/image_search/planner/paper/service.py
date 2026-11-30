@@ -141,6 +141,17 @@ class PaperFallback:
         )
         return tiers, details, trace, graph_scopes, located
 
+    def mark_strong(self, result, scope_ids):
+        """Ảnh thuộc nơi graph tìm được là ảnh khớp; nơi chỉ từ địa danh thì không."""
+        graph = self.graph
+        allowed = graph.images_for(graph.source_ids(graph.canonical_ids(scope_ids)))
+        for group in result["groups"]:
+            group["results"] = [
+                {**r, "match": "strong"} if r["image_id"] in allowed else r
+                for r in group["results"]
+            ]
+        return result
+
     def rerank(self, result, tiers):
         for group in result["groups"]:
             group["results"] = boost(self.graph, group["results"], tiers)

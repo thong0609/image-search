@@ -7,6 +7,7 @@ import pytest
 
 np = pytest.importorskip("numpy")
 
+from image_search.retrieval.keyword import prepare_bm25  # noqa: E402
 from image_search.retrieval.listing import append, interleave, search_list, target_texts  # noqa: E402
 
 
@@ -47,9 +48,11 @@ def group(ids, target="t1", status="candidates", check="trusted_metadata_scope")
     }
 
 
-def engine(groups, whole, trace=()):
+def engine(groups, whole, trace=(), metadata=None):
     result = Mock()
-    result.settings = SimpleNamespace(list_size=20, top_k=100)
+    result.settings = SimpleNamespace(list_size=20, top_k=100, keyword_match_coverage=0.75)
+    docs = [{"image_id": i, "text": t} for i, t in (metadata or {"z": "khác"}).items()]
+    result.keyword = prepare_bm25(docs, 1.2, 0.75)
     result.execute.return_value = {"status": "x", "groups": groups, "trace": list(trace)}
     result.search.return_value = rows(*whole)
     return result
@@ -71,6 +74,27 @@ def test_trusted_place_comes_first_and_requested_count_does_not_cut_the_list():
     assert ids(result) == ["a", "b", "x", "y"]
     assert result["status"] == "candidate_results"
     assert [r["source"] for r in result["groups"][0]["results"]][:3] == ["place", "place", "query"]
+
+
+def matches(result):
+    return {r["image_id"]: r["match"] for r in result["groups"][0]["results"]}
+
+
+def test_trusted_place_and_full_keyword_cover_are_strong_matches():
+    metadata = {"a": "khác", "x": "chùa cầu hội an", "y": "chùa khác", "z": "khác"}
+    item = plan([step("s1")])
+    result = search_list(
+        engine([group("a")], "xy", metadata=metadata), None, "chùa cầu", item, "keyword"
+    )
+    assert matches(result) == {"a": "strong", "x": "strong", "y": "related"}
+
+
+def test_guessed_place_and_fallback_images_are_only_related():
+    guessed = group("a", check="visual_bridge_unverified")
+    result = search_list(engine([guessed], "x"), None, "câu", plan([step("s1")]), "keyword")
+    assert matches(result) == {"a": "related", "x": "related"}
+    result = search_list(engine([], "x"), None, "câu", None, "keyword")
+    assert matches(result) == {"x": "related"}
 
 
 def test_guessed_place_is_interleaved_with_whole_query():

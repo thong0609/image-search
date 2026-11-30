@@ -242,7 +242,12 @@ class Library:
                         {
                             **g,
                             "items": [
-                                {"id": r["id"], "record_id": r.get("record_id")} for r in g["items"]
+                                {
+                                    "id": r["id"],
+                                    "record_id": r.get("record_id"),
+                                    "match": r.get("match"),
+                                }
+                                for r in g["items"]
                             ],
                         }
                         for g in result["groups"]

@@ -4,6 +4,7 @@ import time
 
 from image_search.planner.schemas import QueryPlan
 from image_search.retrieval.executor import direct_steps
+from image_search.retrieval.keyword import keyword_coverage
 
 
 def target_texts(plan, text):
@@ -42,6 +43,25 @@ def tied_places(result, plan, target_id):
         if item["status"] == "ambiguous_entity" and steps[item["step_id"]].target_id == target_id:
             return set(item.get("tied_entity_ids", []))
     return set()
+
+
+def tag_matches(engine, rows, text, verified):
+    """strong: ảnh thuộc nơi graph đã xác minh hoặc metadata phủ đủ câu; còn lại related."""
+    if not rows:
+        return []
+    coverage = keyword_coverage(text, engine.keyword)
+    threshold = engine.settings.keyword_match_coverage
+    return [
+        {
+            **row,
+            "match": "strong"
+            if verified
+            and row["source"] == "place"
+            or coverage.get(row["image_id"], 0) >= threshold
+            else "related",
+        }
+        for row in rows
+    ]
 
 
 def search_list(engine, encoder, text, plan, method="hybrid"):
@@ -88,12 +108,13 @@ def search_list(engine, encoder, text, plan, method="hybrid"):
             group = groups.get(target)
             if group is None:
                 raise ValueError("Thiếu kết quả graph có điều kiện")
-            rows = [{**row, "source": "place"} for row in group["candidates"]]
+            rows = [{**row, "source": "place"} for row in group["candidates"][:size]]
+            verified = group["verification_status"] == "trusted_metadata_scope"
             output.append(
                 {
                     **group,
                     "selection_limit": size,
-                    "results": rows[:size],
+                    "results": tag_matches(engine, rows, query, verified),
                     "resolution_status": group["status"],
                     "graph_constrained": True,
                 }
@@ -134,13 +155,14 @@ def search_list(engine, encoder, text, plan, method="hybrid"):
         found = [{**row, "source": "place"} for row in found]
         # Nơi suy đoán có thể sai nên xen kẽ; phạm vi chắc chắn đứng trước, phần sau chỉ lấp.
         rows = interleave(found, whole) if guessed else append(found, whole)
+        verified = not guessed and group["verification_status"] == "trusted_metadata_scope"
         output.append(
             {
                 **group,
                 "status": group["status"] if found else "fallback_results",
                 "resolution_status": group["status"],
                 "selection_limit": size,
-                "results": rows[:size],
+                "results": tag_matches(engine, rows[:size], query, verified),
             }
         )
     fallback = all(g["status"] == "fallback_results" for g in output)
