@@ -1,5 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -262,7 +262,7 @@ def test_loaded_snapshot_skips_reload_until_active_config_changes(tmp_path):
         "graph_config": {"open_hash": "g1"},
         "vector_index": {"collection": "c1", "index_sha256": "i1", "metadata_sha256": "m1"},
     }
-    library = Mock()
+    library = MagicMock()
     library.active_config.side_effect = lambda conn: config
     library.check_index = Mock()
     service.library = library
