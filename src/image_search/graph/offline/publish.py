@@ -7,6 +7,7 @@ from qdrant_client import models
 from image_search.adapters.qdrant.metadata import name_key
 from image_search.adapters.qdrant.vectors import read_metadata, save_metadata
 from image_search.graph.offline.models import digest
+from image_search.graph.offline.semantic import write_facts
 
 
 def stage(artifact, encoder, driver, database, *, vector_sources=()):
@@ -105,7 +106,8 @@ def stage(artifact, encoder, driver, database, *, vector_sources=()):
     def write(tx):
         tx.run(
             "UNWIND $rows AS r MERGE (e:OfflineEntity {generation:$g,id:r.id}) "
-            "SET e.name=r.name,e.aliases=r.aliases,e.scope=r.scope,e.kind=r.kind,"
+            "SET e.semantic_type=coalesce(r.semantic_type,e.semantic_type,'Unknown'), "
+            "e.name=r.name,e.aliases=r.aliases,e.scope=r.scope,e.kind=r.kind,"
             "e.source_entity_id=r.source_entity_id,e.record_ids=r.record_ids, "
             "e.name_keys=r.name_keys,e.source_scopes=r.source_scopes",
             rows=entity_rows,
@@ -118,19 +120,14 @@ def stage(artifact, encoder, driver, database, *, vector_sources=()):
             rows=artifact["relations"],
             g=generation,
         ).consume()
-        tx.run(
-            "UNWIND $rows AS r MATCH (a:OfflineEntity {generation:$g,id:r.source}),"
-            "(b:OfflineEntity {generation:$g,id:r.target}) "
-            "MERGE (a)-[f:OFFLINE_FACT {generation:$g,id:r.id}]->(b) "
-            "SET f.predicate_id=r.relation,f.record_ids=r.record_ids",
-            rows=artifact["facts"],
-            g=generation,
-        ).consume()
+        write_facts(tx, artifact, generation)
         counts = tx.run(
             "MATCH (e:OfflineEntity {generation:$g}) RETURN count(e) AS n", g=generation
         ).single()["n"]
         facts = tx.run(
-            "MATCH ()-[f:OFFLINE_FACT {generation:$g}]->() RETURN count(f) AS n", g=generation
+            "MATCH ()-[f {generation:$g}]->() WHERE f.predicate_id IS NOT NULL "
+            "RETURN count(DISTINCT f.id) AS n",
+            g=generation,
         ).single()["n"]
         if counts != len(artifact["entities"]) or facts != len(artifact["facts"]):
             raise ValueError("Graph staging không khớp artifact")

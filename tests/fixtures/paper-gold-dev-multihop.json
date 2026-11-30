@@ -1,0 +1,280 @@
+{
+  "_note": "Expected interpretation of each dev multi-hop intent, written from the query text only (no system output, no image answers). target: the noun whose images are requested. triples: [endpoint, relation group, endpoint], direction ignored. places: place names that constrain the scope. Needs human review.",
+  "legacy-44d822ade93a": {
+    "target": ["nhân viên"],
+    "places": ["TP.HCM"],
+    "triples": [
+      ["nhân viên", "PARTICIPATES_IN", "hươu"],
+      ["nhân viên", "LOCATED_IN", "sở thú"],
+      ["sở thú", "HAS_PART", "cổng"],
+      ["cổng", "MADE_OF", "sắt"],
+      ["cổng", "HAS_COLOR", "trắng"],
+      ["cổng", "DECORATED_WITH", "hoa văn"],
+      ["hàng chữ", "HAS_COLOR", "vàng"],
+      ["hàng chữ", "ABOVE", "cổng"]
+    ]
+  },
+  "legacy-4b31445ed4fa": {
+    "target": ["quầy"],
+    "places": ["Đà Nẵng"],
+    "triples": [
+      ["quầy", "SELLS", "mũ"],
+      ["quầy", "LOCATED_IN", "khu chợ"],
+      ["khu chợ", "HAS_PART", "mặt tiền"],
+      ["mặt tiền", "HAS_COLOR", "vàng nhạt"],
+      ["khu chợ", "HAS_PART", "mái"],
+      ["mái", "HAS_SHAPE", "tam giác"],
+      ["mái", "HAS_COLOR", "đỏ"],
+      ["khu chợ", "HAS_PART", "cửa"],
+      ["cửa", "HAS_SHAPE", "vòm"],
+      ["cửa", "HAS_SIZE", "lớn"]
+    ]
+  },
+  "legacy-dc06185534dd": {
+    "target": ["đường ray", "mái che"],
+    "places": ["Hà Nội"],
+    "triples": [
+      ["đường ray", "LOCATED_IN", "nhà ga"],
+      ["mái che", "LOCATED_IN", "sân ga"],
+      ["sân ga", "LOCATED_IN", "nhà ga"],
+      ["nhà ga", "HAS_PART", "đồng hồ"],
+      ["đồng hồ", "HAS_SHAPE", "tròn"],
+      ["đồng hồ", "ABOVE", "hàng chữ"],
+      ["hàng chữ", "HAS_COLOR", "đỏ"],
+      ["đồng hồ", "ON", "tường"],
+      ["tường", "HAS_SHAPE", "ô vuông"]
+    ]
+  },
+  "legacy-6f8aef8525ad": {
+    "target": ["sảnh"],
+    "places": ["Lạng Sơn"],
+    "triples": [
+      ["sảnh", "LOCATED_IN", "cửa khẩu"],
+      ["sảnh", "PARTICIPATES_IN", "hành khách"],
+      ["cửa khẩu", "HAS_PART", "tòa nhà"],
+      ["tòa nhà", "HAS_PART", "mái"],
+      ["mái", "HAS_SHAPE", "tam giác"],
+      ["mái", "HAS_COLOR", "đỏ"],
+      ["tòa nhà", "HAS_PART", "mặt tiền"],
+      ["quốc huy", "ON", "mặt tiền"]
+    ]
+  },
+  "legacy-5baf46539028": {
+    "target": ["quả chuông"],
+    "places": ["Ninh Bình"],
+    "triples": [
+      ["quả chuông", "MADE_OF", "đồng"],
+      ["quả chuông", "LOCATED_IN", "chùa"],
+      ["chùa", "HAS_PART", "tháp"],
+      ["tháp", "MADE_OF", "gỗ"],
+      ["tháp", "HAS_SIZE", "nhiều tầng"],
+      ["tháp", "HAS_PART", "mái ngói"],
+      ["mái ngói", "HAS_SHAPE", "cong"],
+      ["khách tham quan", "UNDER", "tháp"]
+    ]
+  },
+  "completed-v2-q0028": {
+    "target": ["tòa nhà hành chính"],
+    "places": [],
+    "triples": [
+      ["tòa nhà hành chính", "LOCATED_IN", "công viên"],
+      ["công viên", "SURROUNDS", "tòa nhà cao tầng"]
+    ]
+  },
+  "hop-927a7d698a71": {
+    "target": ["bản ký họa"],
+    "places": ["Hà Nội"],
+    "triples": [
+      ["bản ký họa", "DEPICTS", "khu chợ"],
+      ["khu chợ", "HAS_PART", "mặt tiền"],
+      ["mặt tiền", "HAS_PART", "mái vòm"],
+      ["mặt tiền", "HAS_PART", "hàng cột"],
+      ["hàng cột", "HAS_SIZE", "lớn"]
+    ]
+  },
+  "hop-809be6f13de5": {
+    "target": ["bến đò"],
+    "places": [],
+    "triples": [
+      ["bến đò", "HAS_PART", "cổng chào"],
+      ["cổng chào", "HAS_SIZE", "lớn"],
+      ["cổng chào", "BEHIND", "người"],
+      ["người", "PARTICIPATES_IN", "thuyền"],
+      ["hoa sen", "ON", "mặt nước"],
+      ["mặt nước", "NEAR", "núi đá vôi"]
+    ]
+  },
+  "hop-c100f0c08eca": {
+    "target": ["xe ngựa"],
+    "places": [],
+    "triples": [
+      ["xe ngựa", "MOVES_ON", "đường"],
+      ["đường", "ALONG", "hồ"],
+      ["công viên", "HAS_PART", "cầu"],
+      ["cầu", "HAS_COLOR", "trắng"],
+      ["cầu", "NEAR", "hàng thông"]
+    ]
+  },
+  "hop-1877b3b1c2cb": {
+    "target": ["rừng thông"],
+    "places": [],
+    "triples": [
+      ["rừng thông", "DECORATED_WITH", "đèn led"],
+      ["rừng thông", "HAS_TIME", "ban đêm"],
+      ["rừng thông", "LOCATED_IN", "công viên"],
+      ["công viên", "HAS_PART", "hồ"],
+      ["hồ", "REFLECTS", "hàng thông"],
+      ["hồ", "REFLECTS", "bầu trời"]
+    ]
+  },
+  "hop-f7bd06cb3876": {
+    "target": ["hàng cột", "bàn thờ"],
+    "places": ["Ninh Bình"],
+    "triples": [
+      ["hàng cột", "LOCATED_IN", "nhà thờ"],
+      ["bàn thờ", "LOCATED_IN", "nhà thờ"],
+      ["nhà thờ", "MADE_OF", "đá xám"],
+      ["nhà thờ", "HAS_PART", "mái ngói"],
+      ["mái ngói", "HAS_STYLE", "á đông"]
+    ]
+  },
+  "hop-376c98196ac6": {
+    "target": ["khu di tích"],
+    "places": ["Thanh Hóa"],
+    "triples": [
+      ["đường", "HAS_COLOR", "đỏ"],
+      ["đường", "SURROUNDS", "khu di tích"],
+      ["khu di tích", "HAS_PART", "cổng thành"],
+      ["cổng thành", "MADE_OF", "đá"],
+      ["cổng thành", "HAS_SHAPE", "vòm"],
+      ["cổng thành", "SURROUNDS", "cánh đồng"]
+    ]
+  },
+  "completed-v2-q0307": {
+    "target": ["nhân viên"],
+    "places": [],
+    "triples": [
+      ["nhân viên", "PARTICIPATES_IN", "hươu"],
+      ["nhân viên", "LOCATED_IN", "công viên"],
+      ["công viên", "HAS_PART", "cổng"],
+      ["cổng", "MADE_OF", "sắt"],
+      ["cổng", "HAS_COLOR", "trắng"],
+      ["công viên", "HAS_PART", "biển hiệu"],
+      ["biển hiệu", "HAS_COLOR", "vàng"]
+    ]
+  },
+  "hop-f9ee9520a477": {
+    "target": ["máy bay"],
+    "places": ["Nghệ An"],
+    "triples": [
+      ["máy bay", "PARKED_AT", "sân đỗ"],
+      ["sân đỗ", "LOCATED_IN", "sân bay"],
+      ["sân bay", "HAS_PART", "nhà ga"],
+      ["nhà ga", "ILLUMINATED_BY", "đèn"],
+      ["nhà ga", "HAS_TIME", "ban đêm"]
+    ]
+  },
+  "hop-18908608fa36": {
+    "target": ["xe kéo"],
+    "places": ["Khánh Hòa"],
+    "triples": [
+      ["xe kéo", "CARRIES", "máy bay"],
+      ["máy bay", "LOCATED_IN", "sân bay"],
+      ["sân bay", "HAS_PART", "đường băng"],
+      ["vạch", "ON", "đường băng"],
+      ["ký tự", "ON", "đường băng"]
+    ]
+  },
+  "hop-c842afd9463d": {
+    "target": ["người dân"],
+    "places": ["Thái Bình"],
+    "triples": [
+      ["người dân", "PARTICIPATES_IN", "lễ hội"],
+      ["lễ hội", "HELD_AT", "khu đền"],
+      ["khu đền", "HAS_PART", "cổng tam quan"],
+      ["cổng tam quan", "MADE_OF", "gạch đỏ"],
+      ["cổng tam quan", "HAS_PART", "mái ngói"],
+      ["mái ngói", "HAS_SHAPE", "cong"]
+    ]
+  },
+  "hop-3565031c7c64": {
+    "target": ["bàn thờ"],
+    "places": ["Hà Tĩnh"],
+    "triples": [
+      ["bàn thờ", "MADE_OF", "đá"],
+      ["bàn thờ", "DECORATED_WITH", "hoa cúc"],
+      ["hoa cúc", "HAS_COLOR", "vàng"],
+      ["bàn thờ", "LOCATED_IN", "khu lưu niệm"],
+      ["khu lưu niệm", "HAS_PART", "tượng"],
+      ["tượng", "MADE_OF", "đá trắng"],
+      ["tượng", "ON", "bệ"],
+      ["bệ", "HAS_SIZE", "cao"],
+      ["tượng", "SURROUNDS", "cây xanh"]
+    ]
+  },
+  "hop-50d93d6bbc1d": {
+    "target": ["cổng thành"],
+    "places": ["Quảng Bình"],
+    "triples": [
+      ["cổng thành", "HAS_PART", "vòm"],
+      ["vòm", "MADE_OF", "gạch đỏ"],
+      ["tháp canh", "ABOVE", "cổng thành"]
+    ]
+  },
+  "hop-aa60096d6450": {
+    "target": ["mannequin"],
+    "places": ["quận 7"],
+    "triples": [
+      ["mannequin", "WEARS", "váy"],
+      ["mannequin", "LOCATED_IN", "cửa hàng"],
+      ["cửa hàng", "HAS_PART", "biển"],
+      ["biển", "HAS_COLOR", "đen"],
+      ["biển", "HAS_SIZE", "lớn"],
+      ["băng rôn", "IN_FRONT_OF", "cửa"]
+    ]
+  },
+  "completed-v2-q0396": {
+    "target": ["không gian"],
+    "places": [],
+    "triples": [
+      ["không gian", "HAS_PART", "trụ cột"],
+      ["không gian", "HAS_PART", "thang máy"],
+      ["không gian", "LOCATED_IN", "nhà ga"],
+      ["đường ray", "LOCATED_IN", "đường hầm"],
+      ["đường hầm", "MADE_OF", "bê tông"],
+      ["đường hầm", "HAS_STATE", "đang thi công"]
+    ]
+  },
+  "completed-v2-q0397": {
+    "target": ["phòng chờ"],
+    "places": [],
+    "triples": [
+      ["phòng chờ", "HAS_PART", "ghế"],
+      ["phòng chờ", "HAS_PART", "quầy vé"],
+      ["phòng chờ", "LOCATED_IN", "bến xe"],
+      ["bến xe", "HAS_PART", "mặt tiền"],
+      ["biển hiệu", "HAS_COLOR", "đỏ"],
+      ["biển hiệu", "ON", "mái"]
+    ]
+  },
+  "completed-v2-q0398": {
+    "target": ["cửa hàng"],
+    "places": [],
+    "triples": [
+      ["cửa hàng", "HAS_PART", "biển hiệu"],
+      ["biển hiệu", "HAS_COLOR", "đỏ"],
+      ["biển hiệu", "HAS_SIZE", "lớn"],
+      ["banner", "IN_FRONT_OF", "cửa"]
+    ]
+  },
+  "completed-v2-q0399": {
+    "target": ["nhà thờ"],
+    "places": [],
+    "triples": [
+      ["nhà thờ", "HAS_PART", "mặt tiền"],
+      ["mặt tiền", "HAS_STYLE", "gothic"],
+      ["nhà thờ", "HAS_PART", "tháp chuông"],
+      ["tháp chuông", "HAS_SIZE", "cao vút"]
+    ]
+  }
+}

@@ -133,9 +133,11 @@ def test_staging_and_vector_candidates_with_qdrant_in_memory(response):
         ),
     )
     tx = Mock()
+    tx.run.return_value.__iter__ = Mock(return_value=iter([]))
     tx.run.return_value.single.side_effect = [
         {"n": len(artifact["entities"])},
         {"n": len(artifact["facts"])},
+        {"n": 0},
     ]
     driver = Mock()
     driver.session.return_value.__enter__ = Mock(return_value=driver.session.return_value)

@@ -35,6 +35,8 @@ class SearchService:
         self.refresh_requested = None
         self.local_planner = HeuristicPlanner()
         self.plans = PlanCache(PlannerSettings().cache_size)
+        self.paper = None
+        self.paper_pool = None
 
     def load(self, needs_encoder=True, *, refresh=False):
         from image_search.embedding.settings import EmbeddingSettings
@@ -125,6 +127,7 @@ class SearchService:
             self.load(refresh=True)
             vectors, _ = self.encoder.encode_texts(["ảnh"])
             self.engine.search("ảnh", vectors[0], "hybrid", 1)
+            self.paper_fallback()  # loads snapshot, gazetteer and parser when enabled
 
     def local_plan(self, text):
         if PlannerSettings().local_mode == "off":
@@ -155,6 +158,9 @@ class SearchService:
             open_graph and any(s.action == "resolve_entity" or s.graph for s in decision.plan.steps)
         ):
             return decision.plan, False
+        if decision.plan is None and self.paper_enabled():
+            # Structured fallback replaces the online planner: no LLM wait (P90 budget).
+            return None, False
 
         def create():
             with make_client(settings) as client:
@@ -186,6 +192,28 @@ class SearchService:
                 raise
             return None, False
 
+    @staticmethod
+    def paper_enabled():
+        from image_search.planner.paper.service import PaperSettings
+
+        return PaperSettings().fallback
+
+    def paper_fallback(self):
+        """Paper planner for the active open-graph generation; None when unavailable."""
+        if not self.paper_enabled() or self.engine is None:
+            return None
+        graph = self.engine.graph_store
+        if not getattr(graph, "open_graph_enabled", False):
+            return None
+        if self.paper is None or self.paper.generation != graph.settings.open_generation:
+            from concurrent.futures import ThreadPoolExecutor
+
+            from image_search.planner.paper.service import PaperFallback
+
+            self.paper = PaperFallback(graph, self.engine.vector_store.client, self.engine.catalog)
+            self.paper_pool = self.paper_pool or ThreadPoolExecutor(2, "paper-fallback")
+        return self.paper
+
     def retrieve(self, text, plan, method="hybrid", filters=None):
         from image_search.retrieval.listing import search_list
 
@@ -199,10 +227,33 @@ class SearchService:
                 engine.visible_images = self.library.visible()
             if filters:
                 engine.filtered_images = self.matching_images(filters)
+            fallback = self.paper_fallback() if plan is None else None
             prepare_ms = (time.perf_counter() - prepared) * 1000
+            pending = None
+            if fallback is not None:
+                from image_search.planner.paper.service import safe_scopes
+
+                # Parsed and executed in parallel with whole-query retrieval.
+                pending = self.paper_pool.submit(safe_scopes, fallback, text)
             result = search_list(engine, self.encoder, text, plan, method)
             result["timing_ms"].update(queue=wait_ms, preparation=prepare_ms)
-            return result
+        if pending is not None:
+            self.apply_paper(fallback, pending, result)
+        return result
+
+    @staticmethod
+    def apply_paper(fallback, pending, result):
+        from concurrent.futures import TimeoutError as FutureTimeout
+
+        waited = time.perf_counter()
+        try:
+            tiers, details, *_ = pending.result(timeout=fallback.settings.timeout)
+        except FutureTimeout:
+            tiers, details = [], {"mode": "timeout"}
+        if any(tiers):
+            fallback.rerank(result, tiers)
+        result["paper_fallback"] = details
+        result["timing_ms"]["paper_wait"] = (time.perf_counter() - waited) * 1000
 
     def records_for(self, image_id, scope):
         """Record thuộc nơi chứa; ảnh từ câu tìm chung có thể nằm ngoài phạm vi đó."""
@@ -280,6 +331,7 @@ class SearchService:
             "plan_cached": cached,
             "planner": {**planner, "cached": cached},
             "timing_ms": result.get("timing_ms", {}),
+            "paper_fallback": result.get("paper_fallback"),
             "groups": groups,
             "took_ms": (time.perf_counter() - started) * 1000,
         }
@@ -315,6 +367,8 @@ class SearchService:
         return target
 
     def close(self):
+        if self.paper_pool is not None:
+            self.paper_pool.shutdown(wait=False, cancel_futures=True)
         if self.encoder is not None:
             self.encoder.vector_store.client.close()
         if self.engine is not None:

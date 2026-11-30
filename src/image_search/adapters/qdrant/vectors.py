@@ -1,5 +1,6 @@
 """Lưu vector SigLIP2 và tìm cosine trong Qdrant."""
 
+from functools import cache
 from uuid import NAMESPACE_URL, uuid5
 
 import numpy as np
@@ -8,6 +9,7 @@ from qdrant_client import models
 from image_search.timing import timed
 
 
+@cache
 def point_id(image_id):
     return str(uuid5(NAMESPACE_URL, f"image-search:{image_id}"))
 
@@ -18,6 +20,7 @@ class QdrantVectors:
         self.collection = collection
         self.index_hash = index_hash
         self.dimensions = dimensions
+        self._members = None
         self.metadata_hash = metadata_hash
 
     def validate(self, image_ids, vectors=None, allow_partial=False):
@@ -91,7 +94,7 @@ class QdrantVectors:
             self.client.upsert(self.collection, points, wait=True)
         return self.validate(image_ids, vectors)
 
-    def query_filter(self, eligible=None, entity_ids=None):
+    def index_conditions(self):
         must = [
             models.FieldCondition(
                 key="index_sha256", match=models.MatchValue(value=self.index_hash)
@@ -103,7 +106,12 @@ class QdrantVectors:
                     key="search_metadata_sha256", match=models.MatchValue(value=self.metadata_hash)
                 )
             )
-        if eligible is not None:
+        return must
+
+    def query_filter(self, eligible=None, entity_ids=None):
+        must = self.index_conditions()
+        # An eligible set covering every indexed image restricts nothing: skip the id list.
+        if eligible is not None and not eligible >= self.members().keys():
             must.append(models.HasIdCondition(has_id=[point_id(iid) for iid in sorted(eligible)]))
         if entity_ids is not None:
             must.append(
@@ -113,23 +121,42 @@ class QdrantVectors:
             )
         return models.Filter(must=must)
 
+    def members(self):
+        """{image_id: entity_ids} of points in this index, read once per loaded index.
+
+        Point payloads are fixed by index_sha256/search_metadata_sha256; a new index or
+        metadata version is a new engine, so the cache cannot go stale while serving.
+        """
+        if self._members is None:
+            members, offset = {}, None
+            base = models.Filter(must=self.index_conditions())
+            while True:
+                points, offset = self.client.scroll(
+                    self.collection,
+                    limit=256,
+                    offset=offset,
+                    scroll_filter=base,
+                    with_payload=["image_id", "entity_ids"],
+                    with_vectors=False,
+                )
+                for p in points:
+                    members[p.payload["image_id"]] = frozenset(p.payload.get("entity_ids") or ())
+                if offset is None:
+                    break
+            self._members = members
+        return self._members
+
     @timed("qdrant_filter_ms")
     def filtered_ids(self, eligible=None, entity_ids=None):
+        """Indexed images that are eligible and (optionally) belong to entity_ids."""
         if eligible is not None and not eligible or entity_ids is not None and not entity_ids:
             return set()
-        result, offset = set(), None
-        while True:
-            points, offset = self.client.scroll(
-                self.collection,
-                limit=256,
-                offset=offset,
-                scroll_filter=self.query_filter(eligible, entity_ids),
-                with_payload=["image_id"],
-                with_vectors=False,
-            )
-            result.update(p.payload["image_id"] for p in points)
-            if offset is None:
-                return result
+        members = self.members()
+        ids = members.keys() if eligible is None else eligible & members.keys()
+        if entity_ids is not None:
+            wanted = set(entity_ids)
+            ids = {i for i in ids if members[i] & wanted}
+        return set(ids)
 
     @timed("qdrant_ms")
     def search(self, vector, limit, eligible=None, entity_ids=None):

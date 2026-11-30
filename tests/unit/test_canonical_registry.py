@@ -293,9 +293,11 @@ def test_stage_reuses_canonical_vectors_without_encoding_again(tmp_path):
     driver.session.return_value.__enter__ = Mock(return_value=driver.session.return_value)
     driver.session.return_value.__exit__ = Mock(return_value=False)
     tx = Mock()
+    tx.run.return_value.__iter__ = Mock(return_value=iter([]))
     tx.run.return_value.single.side_effect = [
         {"n": len(normalized["entities"])},
         {"n": len(normalized["facts"])},
+        {"n": 0},
     ]
     driver.session.return_value.execute_write.side_effect = lambda callback: callback(tx)
     try:

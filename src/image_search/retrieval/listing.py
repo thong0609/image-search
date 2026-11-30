@@ -53,7 +53,13 @@ def search_list(engine, encoder, text, plan, method="hybrid"):
     texts = target_texts(plan, text)
     vectors, fallback_vectors, started = {}, {}, time.perf_counter()
     if method != "keyword":
-        array, details = encoder.encode_texts([s.search_text for s in steps] + list(texts.values()))
+        requested = [s.search_text for s in steps] + list(texts.values())
+        # Step and fallback texts often coincide: encode each distinct text once.
+        unique = list(dict.fromkeys(requested))
+        encoded, encoded_details = encoder.encode_texts(unique)
+        position = {text: i for i, text in enumerate(unique)}
+        array = [encoded[position[t]] for t in requested]
+        details = [encoded_details[position[t]] for t in requested]
         if any(d["truncated"] for d in details[: len(steps)]):
             raise ValueError("Query bị cắt token; không tiếp tục retrieval")
         vectors = {s.id: v for s, v in zip(steps, array, strict=False)}
