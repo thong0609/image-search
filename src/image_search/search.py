@@ -130,20 +130,25 @@ class SearchService:
             self.paper_fallback()  # loads snapshot, gazetteer and parser when enabled
 
     def local_plan(self, text):
-        if PlannerSettings().local_mode == "off":
+        with span("planner_settings_ms"):
+            disabled = PlannerSettings().local_mode == "off"
+        if disabled:
             return Decision(None, "disabled")
         # Refresh active snapshot before using its names. No per-query graph name lookup.
         with self.lock:
-            self.load(False)
-            return self.local_planner.decide(text)
+            with span("planner_load_ms"):
+                self.load(False)
+            with span("planner_rules_ms"):
+                return self.local_planner.decide(text)
 
     @timed("planner_ms")
     def plan(self, text, diagnostics=None):
         """(Kế hoạch hoặc None nếu planner không dùng được, có lấy từ cache không)."""
         from image_search.planner.router import PROMPT, make_client, route_query
 
-        settings = PlannerSettings()
-        with self.lock:
+        with span("planner_settings_ms"):
+            settings = PlannerSettings()
+        with self.lock, span("planner_load_ms"):
             self.load(False)
             open_graph = (
                 self.engine.graph_store
@@ -158,7 +163,9 @@ class SearchService:
             open_graph and any(s.action == "resolve_entity" or s.graph for s in decision.plan.steps)
         ):
             return decision.plan, False
-        if decision.plan is None and self.paper_enabled():
+        with span("planner_settings_ms"):
+            paper = decision.plan is None and self.paper_enabled()
+        if paper:
             # Structured fallback replaces the online planner: no LLM wait (P90 budget).
             return None, False
 
