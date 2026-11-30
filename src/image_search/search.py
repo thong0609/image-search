@@ -150,7 +150,9 @@ class SearchService:
             self.load(refresh=True)
             vectors, _ = self.encoder.encode_texts(["ảnh"])
             self.engine.search("ảnh", vectors[0], "hybrid", 1)
-            self.paper_fallback()  # loads snapshot, gazetteer and parser when enabled
+            paper = self.paper_fallback()  # loads snapshot, gazetteer and parser when enabled
+            if paper is not None:
+                paper.warm()
 
     def local_plan(self, text):
         with span("planner_settings_ms"):

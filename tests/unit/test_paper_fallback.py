@@ -214,3 +214,33 @@ def test_name_index_candidates_match_the_cypher_name_predicates():
     assert candidate_clause(names, Condition("x", "name", "=", "cong"), "n0", {}) is None
     assert candidate_clause(None, Condition("x", "name_keys", "prefix", "cong"), "n0", {}) is None
     assert Query is not None
+
+
+def test_scope_index_matches_the_three_graph_queries():
+    from image_search.planner.paper.service import ScopeIndex, scope_images
+
+    entities = {"e1": ["s1", "s2"], "e2": ["s2"], "e3": ["s3"], "e4": None}
+    depicts = [("i1", "e1"), ("i2", "e2"), ("i3", "e3"), ("i4", "e4")]
+
+    class Graph:
+        dataset, snapshot = "d", "m"
+
+        def read(self, query, **params):
+            if "DEPICTS" in query:
+                return [{"image_id": i, "entity_id": e} for i, e in depicts]
+            return [{"entity_id": e, "source_ids": s} for e, s in entities.items()]
+
+        def canonical_ids(self, ids):
+            return {e for e, s in entities.items() if set(s or []) & set(ids)}
+
+        def source_ids(self, ids):
+            return {x for e in ids for x in entities[e] or []}
+
+        def images_for(self, ids):
+            hit = {e for e, s in entities.items() if set(s or []) & set(ids)}
+            return {i for i, e in depicts if e in hit}
+
+    graph = Graph()
+    index = ScopeIndex(graph)
+    for scope in ({"s1"}, {"s2"}, {"s3"}, {"s1", "s3"}, {"x"}, set()):
+        assert index(scope) == scope_images(graph, scope)

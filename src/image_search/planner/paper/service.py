@@ -51,10 +51,44 @@ def combine(graph_scopes, locations):
     return [located or graph_scopes], located
 
 
-def boost(graph, ranked, tiers):
+def scope_images(graph, scope_ids):
+    return graph.images_for(graph.source_ids(graph.canonical_ids(scope_ids)))
+
+
+class ScopeIndex:
+    """scope_images() for one graph snapshot, computed in memory instead of three queries."""
+
+    def __init__(self, graph):
+        self.key = (graph.dataset, graph.snapshot)
+        self.sources, self.by_source, self.images = {}, defaultdict(set), defaultdict(set)
+        for row in graph.read(
+            "MATCH (e:Entity {dataset_id:$dataset,metadata_sha256:$snapshot}) "
+            "RETURN e.entity_id AS entity_id, e.source_ids AS source_ids"
+        ):
+            self.sources[row["entity_id"]] = set(row["source_ids"] or [])
+            for source in row["source_ids"] or []:
+                self.by_source[source].add(row["entity_id"])
+        for row in graph.read(
+            "MATCH (i:Image {dataset_id:$dataset,metadata_sha256:$snapshot})"
+            "-[:DEPICTS]->(e:Entity {dataset_id:$dataset,metadata_sha256:$snapshot}) "
+            "RETURN i.image_id AS image_id, e.entity_id AS entity_id"
+        ):
+            self.images[row["entity_id"]].add(row["image_id"])
+
+    def entities_of(self, sources):
+        return {e for s in sources for e in self.by_source.get(s, ())}
+
+    def __call__(self, scope_ids):
+        canonical = self.entities_of(scope_ids)
+        sources = {x for e in canonical for x in self.sources.get(e, ())}
+        return {i for e in self.entities_of(sources) for i in self.images.get(e, ())}
+
+
+def boost(graph, ranked, tiers, allowed_for=None):
     """Promote retrieved images inside each tier, first tier first."""
+    allowed_for = allowed_for or (lambda scope: scope_images(graph, scope))
     for scope_ids in reversed([t for t in tiers if t]):
-        allowed = graph.images_for(graph.source_ids(graph.canonical_ids(scope_ids)))
+        allowed = allowed_for(scope_ids)
         inside = [r for r in ranked if r["image_id"] in allowed]
         ranked = inside + [r for r in ranked if r["image_id"] not in allowed]
     return ranked
@@ -156,10 +190,21 @@ class PaperFallback:
         )
         return tiers, details, trace, graph_scopes, located
 
+    def allowed(self, scope_ids):
+        index = getattr(self, "_scope_index", None)
+        if index is None or index.key != (self.graph.dataset, self.graph.snapshot):
+            index = self._scope_index = ScopeIndex(self.graph)
+        return index(scope_ids)
+
+    def warm(self):
+        self.allowed(set())
+
     def mark_strong(self, result, scope_ids):
         """Ảnh thuộc nơi graph tìm được là ảnh khớp; nơi chỉ từ địa danh thì không."""
-        graph = self.graph
-        allowed = graph.images_for(graph.source_ids(graph.canonical_ids(scope_ids)))
+        allowed_for = getattr(self, "allowed", None) or (
+            lambda scope: scope_images(self.graph, scope)
+        )
+        allowed = allowed_for(scope_ids)
         for group in result["groups"]:
             group["results"] = [
                 {**r, "match": "strong"} if r["image_id"] in allowed else r
@@ -169,9 +214,9 @@ class PaperFallback:
 
     def rerank(self, result, tiers):
         for group in result["groups"]:
-            group["results"] = boost(self.graph, group["results"], tiers)
+            group["results"] = boost(self.graph, group["results"], tiers, self.allowed)
             if group.get("candidates"):
-                group["candidates"] = boost(self.graph, group["candidates"], tiers)
+                group["candidates"] = boost(self.graph, group["candidates"], tiers, self.allowed)
         return result
 
 
