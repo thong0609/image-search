@@ -20,6 +20,8 @@ services:
     image: neo4j:5.26.33-community
     profiles: ["graph"]
     environment:
+      NEO4J_PLUGINS: '["apoc"]'
+      NEO4J_dbms_security_procedures_unrestricted: apoc.meta.*
       NEO4J_AUTH: neo4j/${IMAGE_SEARCH_GRAPH_PASSWORD:-change-me}
       NEO4J_server_memory_heap_initial__size: 256m
       NEO4J_server_memory_heap_max__size: 512m
