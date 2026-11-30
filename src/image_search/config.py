@@ -1,4 +1,5 @@
 import logging
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -32,3 +33,24 @@ def configure_logging(level: str) -> None:
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+_settings_cache = {}
+
+
+def current_settings(cls):
+    """Settings instance reused until its environment variables or .env file change."""
+    env_file = Path(cls.model_config.get("env_file") or "")
+    try:
+        mtime = env_file.stat().st_mtime_ns if env_file.name else None
+    except OSError:
+        mtime = None
+    # Whole environment: fields may use aliases outside the prefix (e.g. OPENAI_API_KEY).
+    environ = tuple(sorted(os.environ.items()))
+    key = (cls, mtime, environ, Path.cwd())
+    found = _settings_cache.get(key)
+    if found is None:
+        found = _settings_cache[key] = cls()
+        if len(_settings_cache) > 64:
+            _settings_cache.pop(next(iter(_settings_cache)))
+    return found

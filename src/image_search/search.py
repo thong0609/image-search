@@ -10,6 +10,7 @@ from threading import Lock
 
 from PIL import Image, ImageOps
 
+from image_search.config import current_settings
 from image_search.planner.cache import PlanCache, normalize_query
 from image_search.planner.heuristic import Decision, HeuristicPlanner
 from image_search.planner.schemas import QueryPlan
@@ -153,7 +154,7 @@ class SearchService:
 
     def local_plan(self, text):
         with span("planner_settings_ms"):
-            disabled = PlannerSettings().local_mode == "off"
+            disabled = current_settings(PlannerSettings).local_mode == "off"
         if disabled:
             return Decision(None, "disabled")
         # Refresh active snapshot before using its names. No per-query graph name lookup.
@@ -169,7 +170,7 @@ class SearchService:
         from image_search.planner.router import PROMPT, make_client, route_query
 
         with span("planner_settings_ms"):
-            settings = PlannerSettings()
+            settings = current_settings(PlannerSettings)
         with self.lock, span("planner_load_ms"):
             self.load(False)
             open_graph = (
@@ -225,7 +226,7 @@ class SearchService:
     def paper_enabled():
         from image_search.planner.paper.service import PaperSettings
 
-        return PaperSettings().fallback
+        return current_settings(PaperSettings).fallback
 
     def paper_fallback(self):
         """Paper planner for the active open-graph generation; None when unavailable."""

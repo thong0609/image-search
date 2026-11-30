@@ -112,3 +112,18 @@ def test_service_reuses_plan_until_prompt_or_model_changes(tmp_path, monkeypatch
     monkeypatch.setenv("IMAGE_SEARCH_PLANNER_MODEL", "other-model")
     assert service.plan("ảnh chợ")[1] is False
     assert route.call_count == 3
+
+
+def test_current_settings_reuses_instance_until_environment_changes(monkeypatch, tmp_path):
+    from image_search.config import current_settings
+    from image_search.planner.settings import PlannerSettings
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("IMAGE_SEARCH_PLANNER_MODEL", "a")
+    first = current_settings(PlannerSettings)
+    assert current_settings(PlannerSettings) is first
+    monkeypatch.setenv("IMAGE_SEARCH_PLANNER_MODEL", "b")
+    assert current_settings(PlannerSettings).model == "b"
+    (tmp_path / ".env").write_text("IMAGE_SEARCH_PLANNER_CACHE_SIZE=7\n")
+    monkeypatch.delenv("IMAGE_SEARCH_PLANNER_MODEL")
+    assert current_settings(PlannerSettings).cache_size == 7
