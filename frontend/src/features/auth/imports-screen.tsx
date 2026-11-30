@@ -47,6 +47,8 @@ export type Batch = {
   can_retry?: boolean;
   can_cancel: boolean;
 };
+type GraphMode = "rules" | "hybrid";
+
 type Row = {
   id: string;
   import_id: string;
@@ -128,6 +130,7 @@ function Imports() {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [collection, setCollection] = useState("");
   const [graph, setGraph] = useState(true);
+  const [graphMode, setGraphMode] = useState<GraphMode>("hybrid");
   const [workers, setWorkers] = useState(16);
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState("failed");
@@ -183,6 +186,7 @@ function Imports() {
           );
           form.set("graph_enabled", String(graph));
           form.set("graph_workers", String(workers));
+          form.set("graph_mode", graphMode);
           await apiRequest("/v1/admin/imports", {
             method: "POST",
             form,
@@ -325,8 +329,28 @@ function Imports() {
                 />
                 Trích xuất và dùng graph để tìm kiếm
               </label>
+              {graph && (
+                <label className="text-sm">
+                  Chế độ trích xuất
+                  <select
+                    className={fieldClass}
+                    value={graphMode}
+                    disabled={busy}
+                    onChange={(e) => {
+                      setGraphMode(e.target.value as GraphMode);
+                      setKey(crypto.randomUUID());
+                    }}
+                  >
+                    <option value="hybrid">Lai: luật + LLM bổ sung</option>
+                    <option value="rules">Chỉ theo luật (không gọi LLM)</option>
+                  </select>
+                </label>
+              )}
               <p className="text-xs text-muted-foreground">
-                Chỉ nhập dòng approve=yes. Luna có gọi API tính phí.
+                Chỉ nhập dòng approve=yes.{" "}
+                {graph && graphMode === "hybrid"
+                  ? "Chế độ lai có gọi API tính phí."
+                  : "Không gọi API tính phí."}
               </p>
             </div>
           </div>
