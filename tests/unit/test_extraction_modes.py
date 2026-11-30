@@ -163,6 +163,9 @@ def test_closed_relations_never_merge_and_rules_mode_has_no_client(tmp_path):
         def embed(self, row):
             return [1.0]
 
+        def embed_many(self, rows):
+            return [[1.0] for _ in rows]
+
         def store(self, kind, row, vector=None):
             self.rows[kind][row["id"]] = row
             return row
@@ -181,3 +184,40 @@ def test_closed_relations_never_merge_and_rules_mode_has_no_client(tmp_path):
     assert [r["name"] for r in result["relations"]] == ["MADE_OF"]
     assert {e["name"]: e.get("semantic_type") for e in result["entities"]}["sắt"] == "Material"
     normalizer.close()
+
+
+def test_closed_relation_is_not_renamed_by_an_alias_of_an_old_relation(tmp_path):
+    from image_search.graph.offline.models import digest
+    from image_search.graph.offline.normalize import IncrementalNormalizer
+
+    old = {"id": digest(("relationship", "INCLUDES")), "name": "INCLUDES", "aliases": ["HAS_PART"]}
+
+    class Catalog:
+        def __init__(self):
+            self.rows = {"entities": {}, "relations": {old["id"]: old}}
+            self.vector_sources, self.embedded = [], 0
+
+        def exact(self, kind, row):  # mimics alias matching: HAS_PART → INCLUDES
+            if kind == "relations" and row["name"] == "HAS_PART":
+                return old
+            return self.rows[kind].get(row["id"])
+
+        def embed(self, row):
+            return [1.0]
+
+        def embed_many(self, rows):
+            return [[1.0] for _ in rows]
+
+        def store(self, kind, row, vector=None):
+            self.rows[kind][row["id"]] = {**self.rows[kind].get(row["id"], {}), **row}
+            return self.rows[kind][row["id"]]
+
+    class Part(FakeRules):
+        facts = {"r1": ([["chợ", "HAS_PART", "cổng"]], {}), "r2": ([], {})}
+
+    output, types = rule_output(GROUP, Part())
+    normalizer = IncrementalNormalizer(
+        Catalog(), Settings(_env_file=None, api_key=None), tmp_path, semantic=False
+    )
+    result = normalizer.process(build([{"input": GROUP, "output": output, "types": types}]))
+    assert [r["name"] for r in result["relations"]] == ["HAS_PART"]

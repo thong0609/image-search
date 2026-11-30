@@ -22,6 +22,8 @@ class CanonicalCatalog:
         self.source_ids = {}
         self.embedded = 0
         self.exact_matches = 0
+        # None: write each store immediately. A dict: buffer stores until flush().
+        self.buffer = None
         for source in self.published_collections:
             metadata = read_metadata(client, source)
             if (
@@ -114,6 +116,10 @@ class CanonicalCatalog:
         return None
 
     def ensure(self):
+        # Checked once per catalog: asking Qdrant before every store was ~10% of runtime.
+        if getattr(self, "_ensured", False):
+            return
+        self._ensured = True
         if not self.client.collection_exists(self.collection):
             self.client.create_collection(
                 self.collection,
@@ -131,12 +137,44 @@ class CanonicalCatalog:
                 },
             )
 
+    def flush(self):
+        """Write buffered stores: one upsert for new vectors, one batch for payloads."""
+        if not self.buffer:
+            return
+        points = [
+            models.PointStruct(id=point, vector=entry["vector"], payload=entry["payload"])
+            for point, entry in self.buffer.items()
+            if entry["vector"] is not None
+        ]
+        payloads = [
+            models.SetPayloadOperation(
+                set_payload=models.SetPayload(payload=entry["payload"], points=[point])
+            )
+            for point, entry in self.buffer.items()
+            if entry["vector"] is None
+        ]
+        if points:
+            self.client.upsert(self.collection, points, wait=True)
+        if payloads:
+            self.client.batch_update_points(self.collection, payloads, wait=True)
+        self.buffer = {}
+
     def embed(self, row):
         vectors, details = self.encoder.encode_texts([vector_text(row)])
         if details[0]["truncated"]:
             raise ValueError("Canonical name/definition bị cắt token")
         self.embedded += 1
         return vectors[0]
+
+    def embed_many(self, rows):
+        """One encoder call for several rows (same vectors as embed, much faster)."""
+        if not rows:
+            return []
+        vectors, details = self.encoder.encode_texts([vector_text(r) for r in rows])
+        if any(d["truncated"] for d in details):
+            raise ValueError("Canonical name/definition bị cắt token")
+        self.embedded += len(rows)
+        return list(vectors)
 
     def vector(self, kind, row):
         source = self.locations.get((kind, row["id"]))
@@ -186,6 +224,17 @@ class CanonicalCatalog:
         source = self.locations.get((kind, row["id"]))
         self.ensure()
         payload = {**merged, "registry_kind": kind}
+        if self.buffer is not None:
+            # Last write per point wins; a later payload-only store keeps the vector.
+            point = str(uuid5(NAMESPACE_URL, row["id"]))
+            entry = self.buffer.setdefault(point, {"vector": None})
+            entry["payload"] = payload
+            if vector is not None:
+                entry["vector"] = list(vector)
+            elif entry["vector"] is None and source != self.collection:
+                entry["vector"] = list(self.vector(kind, merged))
+            self.locations[(kind, row["id"])] = self.collection
+            return merged
         if vector is None and source == self.collection:
             self.client.set_payload(
                 self.collection, payload, [str(uuid5(NAMESPACE_URL, row["id"]))], wait=True
