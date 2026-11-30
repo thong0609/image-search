@@ -1,10 +1,12 @@
 """Lưu vector SigLIP2 và tìm cosine trong Qdrant."""
 
+import time
 from functools import cache
 from uuid import NAMESPACE_URL, uuid5
 
 import numpy as np
 from qdrant_client import models
+from qdrant_client.http.exceptions import ResponseHandlingException
 
 from image_search.timing import timed
 
@@ -175,10 +177,36 @@ class QdrantVectors:
         return sorted(results, key=lambda r: (-r["score"], r["image_id"]))
 
     def vector_for(self, image_id):
-        points = self.client.retrieve(self.collection, [point_id(image_id)], with_vectors=True)
-        if not points or points[0].payload.get("index_sha256") != self.index_hash:
-            raise ValueError("Thiếu vector hoặc index không khớp")
-        return np.asarray(points[0].vector, dtype=np.float32)
+        return self.vectors_for([image_id])[image_id]
+
+    def vectors_for(self, image_ids, batch_size=256, attempts=3):
+        """Đọc vector theo lô; thử lại lô khi Qdrant ngắt kết nối tạm thời."""
+        result = {}
+        for start in range(0, len(image_ids), batch_size):
+            batch = image_ids[start : start + batch_size]
+            for attempt in range(attempts):
+                try:
+                    points = self.client.retrieve(
+                        self.collection,
+                        [point_id(iid) for iid in batch],
+                        with_payload=["image_id", "index_sha256"],
+                        with_vectors=True,
+                    )
+                    break
+                except ResponseHandlingException:
+                    if attempt == attempts - 1:
+                        raise
+                    time.sleep(attempt + 1)
+            found = {
+                p.payload.get("image_id"): p
+                for p in points
+                if p.payload.get("index_sha256") == self.index_hash
+            }
+            for iid in batch:
+                if iid not in found:
+                    raise ValueError("Thiếu vector hoặc index không khớp")
+                result[iid] = np.asarray(found[iid].vector, dtype=np.float32)
+        return result
 
 
 def save_metadata(client, collection, index):
