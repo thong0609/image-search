@@ -19,6 +19,7 @@ from image_search.adapters.qdrant.vectors import point_id
 from image_search.baseline.download import fetch_bytes
 from image_search.embedding.encoder import load_encoder, normalize, processor_hash
 from image_search.embedding.settings import EmbeddingSettings
+from image_search.ingestion.downloads import Downloads
 from image_search.ingestion.offline import ImageGraphStream, OfflineImport, PipelinePaused
 from image_search.ingestion.stages import StageProgress, StageQueue
 
@@ -66,6 +67,7 @@ class ImportWorker:
         graph_enabled = root["payload"].get("graph", {}).get("enabled", False)
         graph_stream = None
         image_queue = None
+        downloads = None
         stages = StageProgress(offline)
         publisher = Publisher(self.engine, self.client, self.settings, root)
         try:
@@ -168,7 +170,23 @@ class ImportWorker:
                     graph_stream.submit([data["record"] for _, data in prepared] + reused)
 
             image_queue = StageQueue("embedding", encode_batch, stages, offline.check)
-            for start in range(0, len(items), embedding.batch_size):
+            downloads = Downloads(
+                lambda item: self.prepare(item, root), self.settings.import_download_workers
+            )
+
+            def already_done(item):
+                """ "staged", the unchanged prior record, or None when it must be downloaded."""
+                if "import-" + item["payload"]["source_key"] in ready_ids:
+                    return "staged"
+                incoming = item["payload"]["record"]
+                prior = known.get((incoming["entity_id"], incoming["image_url"]))
+                if prior and all(
+                    incoming.get(k, "") == str(prior.get(k) or "") for k in REQUIRED_COLUMNS
+                ):
+                    return prior
+                return None
+
+            def before_batch(start):
                 image_queue.check_health()
                 if graph_stream:
                     graph_stream.check()
@@ -176,45 +194,32 @@ class ImportWorker:
                     "images_graph" if graph_stream else "images",
                     images={"processed_this_run": start, "remaining_items": len(items)},
                 )
-                batch = items[start : start + embedding.batch_size]
-                prepared, reused = [], []
-                for item in batch:
-                    incoming = item["payload"]["record"]
-                    if "import-" + item["payload"]["source_key"] in ready_ids:
-                        self.update(item["id"], status="running", result={"stage": "staged"})
-                        continue
-                    prior = known.get((incoming["entity_id"], incoming["image_url"]))
-                    if prior and all(
-                        incoming.get(k, "") == str(prior.get(k) or "") for k in REQUIRED_COLUMNS
-                    ):
-                        self.update(item["id"], status="skipped", result={"stage": "unchanged"})
-                        reused.append(prior)
-                        continue
-                    self.update(item["id"], status="running", attempts=item["attempts"] + 1)
-                    import time
 
-                    started = time.monotonic()
-                    stages.update("download", str(item["id"]), "running", 1)
-                    try:
-                        prepared.append((item, self.prepare(item, root)))
-                    except Exception as error:
+            def starting(item):
+                self.update(item["id"], status="running", attempts=item["attempts"] + 1)
+                stages.update("download", str(item["id"]), "running", 1)
+
+            # Downloads run ahead in threads; results and state updates stay in this order.
+            for batch in downloads.batches(
+                items, embedding.batch_size, already_done, before_batch, starting
+            ):
+                prepared, reused = [], []
+                for item, done, outcome in batch:
+                    key = str(item["id"])
+                    if outcome is None:
+                        if done == "staged":
+                            self.update(item["id"], status="running", result={"stage": "staged"})
+                        else:
+                            self.update(item["id"], status="skipped", result={"stage": "unchanged"})
+                            reused.append(done)
+                        continue
+                    data, error, seconds = outcome
+                    if error is not None:
                         self.item_error(item, error)
-                        stages.update(
-                            "download",
-                            str(item["id"]),
-                            "failed",
-                            1,
-                            time.monotonic() - started,
-                            error,
-                        )
+                        stages.update("download", key, "failed", 1, seconds, error)
                     else:
-                        stages.update(
-                            "download",
-                            str(item["id"]),
-                            "completed",
-                            1,
-                            time.monotonic() - started,
-                        )
+                        prepared.append((item, data))
+                        stages.update("download", key, "completed", 1, seconds)
                 if prepared or reused:
                     image_queue.put(
                         [str(item["id"]) for item, _ in prepared]
@@ -263,6 +268,8 @@ class ImportWorker:
                 last_error=f"Xử lý chưa hoàn tất ({type(error).__name__}). Có thể thử lại.",
             )
         finally:
+            if downloads is not None:
+                downloads.close()
             if image_queue is not None:
                 image_queue.close()
             if graph_stream is not None:
@@ -337,13 +344,18 @@ class ImportWorker:
             extension = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}[image.format]
             image.load()
             rotated = ImageOps.exif_transpose(image).convert("RGB")
+        # Parallel downloads may yield identical bytes: write aside, then rename atomically.
         path = folder / f"{iid}.{extension}"
-        path.write_bytes(data)
+        partial = folder / f".{item['id']}.media.tmp"
+        partial.write_bytes(data)
+        partial.replace(path)
         thumb = folder / "thumbnails" / f"{iid}.jpg"
         thumb.parent.mkdir(parents=True, exist_ok=True)
         width, height = rotated.size
         rotated.thumbnail((640, 480))
-        rotated.save(thumb, "JPEG", quality=82)
+        partial = thumb.parent / f".{item['id']}.thumb.tmp"
+        rotated.save(partial, "JPEG", quality=82)
+        partial.replace(thumb)
         rotated.close()
         record = {
             **row,

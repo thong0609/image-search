@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     )
     qdrant_url: str = "http://localhost:6333"
     qdrant_write_timeout: float = Field(default=60, gt=0, allow_inf_nan=False)
+    # Images downloaded at once during CSV import (each may hold a decoded image in RAM).
+    import_download_workers: int = Field(default=8, ge=1, le=32)
     storage_root: Path = Path("var/objects")
     log_level: str = "INFO"
     preload_search: bool = True
