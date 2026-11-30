@@ -37,6 +37,26 @@ VISUAL = set(
 CONNECTORS = {"o", "tai", "cua", "thuoc", "trong", "cho"}
 
 
+def word_char(char):
+    return char.isalnum() or char == "_"
+
+
+def whole_word(text, part):
+    """First occurrence of part not touching word characters, like (?<!\\w)part(?!\\w).
+
+    Plain substring search: compiling one regex per catalog name exceeds the re cache.
+    """
+    start = text.find(part)
+    while start != -1:
+        end = start + len(part)
+        if (start == 0 or not word_char(text[start - 1])) and (
+            end == len(text) or not word_char(text[end])
+        ):
+            return start, end
+        start = text.find(part, start + 1)
+    return None
+
+
 @dataclass(frozen=True)
 class Decision:
     plan: QueryPlan | None
@@ -79,10 +99,10 @@ class HeuristicPlanner:
             return (eid, "", "exact_name") if eid else None
         candidates = []
         for alias in self.keys:
-            match = re.search(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", key)
-            if not match:
+            span = whole_word(key, alias)
+            if span is None:
                 continue
-            before, after = key[: match.start()].strip(), key[match.end() :].strip()
+            before, after = key[: span[0]].strip(), key[span[1] :].strip()
             # A location after a linked name is not silently converted to an image attribute.
             if after and (after.split()[0] in {"o", "tai", "thuoc"} or not self.visual(after)):
                 continue

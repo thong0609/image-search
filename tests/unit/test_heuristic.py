@@ -3,7 +3,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from image_search.planner.heuristic import HeuristicPlanner
+from image_search.planner.heuristic import HeuristicPlanner, whole_word
 from image_search.search import SearchService
 from image_search.timing import capture, span
 
@@ -236,3 +236,17 @@ def test_unknown_short_name_is_not_automatically_single(planner):
     assert planner.decide("Nguyễn Văn A").plan is None
     assert planner.decide("ảnh Hà Nội").plan is None
     assert planner.decide("ảnh không gian bên trong công trình").plan.query_type == "single"
+
+
+@pytest.mark.parametrize(
+    ("text", "part", "expected"),
+    [
+        ("cho a", "cho a", (0, 5)),
+        ("anh cho an dong q5", "cho an dong", (4, 15)),
+        ("cho an dongx cho an dong", "cho an dong", (13, 24)),
+        ("xcho an dong", "cho an dong", None),
+        ("ga_nha trang", "nha trang", None),
+    ],
+)
+def test_whole_word_matches_like_word_boundary_regex(text, part, expected):
+    assert whole_word(text, part) == expected
