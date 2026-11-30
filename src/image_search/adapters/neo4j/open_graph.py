@@ -6,6 +6,7 @@ from image_search.adapters.neo4j.store import GraphStore
 from image_search.adapters.qdrant.metadata import name_key
 from image_search.adapters.qdrant.vectors import read_metadata
 from image_search.graph.offline.models import digest
+from image_search.graph.offline.semantic import identifier
 
 
 class OpenGraphStore(GraphStore):
@@ -25,6 +26,12 @@ class OpenGraphStore(GraphStore):
         self.artifact = artifact
         self.predicates = {r["name"]: r["id"] for r in artifact["relations"]}
         self.registry = artifact["relations"]
+        versions = self.driver.execute_query(
+            "MATCH (g:OfflineGeneration {id:$g}) RETURN g.storage_version AS version",
+            g=self.settings.open_generation,
+            database_=self.settings.database,
+        ).records
+        self.semantic_storage = bool(versions and versions[0]["version"] == 2)
         self.graph_hash = digest([self.graph_hash, artifact["generation"]])
         rows = self.driver.execute_query(
             "MATCH (e:OfflineEntity {generation:$g}) RETURN count(e) AS n",
@@ -32,7 +39,8 @@ class OpenGraphStore(GraphStore):
             database_=self.settings.database,
         ).records
         facts = self.driver.execute_query(
-            "MATCH ()-[f:OFFLINE_FACT {generation:$g}]->() RETURN count(f) AS n",
+            "MATCH ()-[f {generation:$g}]->() WHERE f.predicate_id IS NOT NULL "
+            "RETURN count(f) AS n",
             g=self.settings.open_generation,
             database_=self.settings.database,
         ).records
@@ -68,7 +76,8 @@ class OpenGraphStore(GraphStore):
             for r in node_rows
         }
         edge_rows = self.driver.execute_query(
-            "MATCH (a)-[f:OFFLINE_FACT {generation:$g}]->(b) RETURN f.id AS id,"
+            "MATCH (a)-[f {generation:$g}]->(b) WHERE f.predicate_id IS NOT NULL "
+            "RETURN f.id AS id,"
             "a.id AS source,b.id AS target,f.predicate_id AS relation,f.record_ids AS record_ids",
             g=self.settings.open_generation,
             database_=self.settings.database,
@@ -104,8 +113,13 @@ class OpenGraphStore(GraphStore):
             if edge.relation not in self.predicates:
                 raise ValueError("Quan hệ không thuộc registry đang phục vụ")
             params[f"predicate{i}"] = self.predicates[edge.relation]
+            relation_type = (
+                identifier(edge.relation)
+                if getattr(self, "semantic_storage", False)
+                else "OFFLINE_FACT"
+            )
             matches.append(
-                f"({variables[edge.source]})-[f{i}:OFFLINE_FACT]->({variables[edge.target]})"
+                f"({variables[edge.source]})-[f{i}:{relation_type}]->({variables[edge.target]})"
             )
             clauses.append(f"f{i}.generation=$generation AND f{i}.predicate_id=$predicate{i}")
         query = "MATCH " + ", ".join(matches)
