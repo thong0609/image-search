@@ -42,6 +42,21 @@ async def preview(admin: Admin, file: Annotated[UploadFile, File()]):
     }
 
 
+def check_graph_mode(mode):
+    """Fail at submission, not hours later in the worker, when a mode cannot run."""
+    from pathlib import Path
+
+    from image_search.graph.offline.extract import Settings
+    from image_search.planner.paper.service import PaperSettings
+
+    if not (Path(PaperSettings().stanza_dir) / "vi").is_dir():
+        fail("GRAPH_MODE_UNAVAILABLE", "Thiếu model Stanza tiếng Việt cho trích xuất graph.", 422)
+    if mode == "hybrid":
+        key = Settings().api_key
+        if key is None or not key.get_secret_value():
+            fail("GRAPH_MODE_UNAVAILABLE", "Chế độ lai cần OPENAI_API_KEY.", 422)
+
+
 @router.post("", status_code=202)
 async def submit(
     request: Request,
@@ -52,7 +67,10 @@ async def submit(
     group_id: Annotated[UUID | None, Form()] = None,
     graph_enabled: Annotated[bool, Form()] = False,
     graph_workers: Annotated[int, Form(ge=1, le=32)] = 16,
+    graph_mode: Annotated[Literal["rules", "hybrid"], Form()] = "hybrid",
 ):
+    if graph_enabled:
+        check_graph_mode(graph_mode)
     try:
         root = Imports(request.app.state.auth.engine).submit(
             await csv_bytes(file),
@@ -62,6 +80,7 @@ async def submit(
             graph={
                 "enabled": graph_enabled,
                 "workers": graph_workers,
+                "mode": graph_mode,
                 "filename": file.filename or "data.csv",
             },
             group_id=group_id,

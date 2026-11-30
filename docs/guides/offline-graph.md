@@ -80,6 +80,8 @@ không tự áp dụng các quyết định chỉ gộp nội bộ file vào cat
 
 ```bash
 uv run image-search-graph-offline extract-many data/a.csv data/b.csv --output-dir var/graph-multi --workers 16 --max-requests 1000 --max-tokens 8192
+# --mode rules: không gọi LLM, không cần key; --mode hybrid: luật + LLM schema đóng.
+uv run image-search-graph-offline extract-many data/a.csv --output-dir var/graph-rules --mode rules
 ```
 
 Lấy approve=yes, nhóm từng entity trong từng file, tối đa 8 record/9.000 ký tự mỗi batch

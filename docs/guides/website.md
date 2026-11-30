@@ -158,6 +158,18 @@ Mỗi file tạo một job PostgreSQL riêng, giữ idempotency key khi gửi l�
 “Trích xuất và chuẩn hóa graph bằng Luna” để chạy pipeline offline hiện có sau khi
 ảnh được tải và embedding. Mặc định 16 worker trích xuất; có thể chọn 1–32 và không giới hạn tổng request. Chuẩn hóa dùng các request LLM song song theo cấu hình worker, với một đầu ghi catalog chung.
 
+Chế độ trích xuất (chọn khi tạo job, lưu trong payload `graph.mode`):
+
+- **Lai** (`hybrid`, mặc định): luật tiếng Việt trích trước, LLM chỉ bổ sung fact còn thiếu
+  theo tập quan hệ và type cố định; fact không có trong caption/tên bị loại. Có gọi API tính phí.
+- **Chỉ theo luật** (`rules`): không gọi LLM ở cả bước trích xuất lẫn chuẩn hóa (chuẩn hóa chỉ
+  khớp chính xác). Không cần API key.
+
+Cả hai cần `uv sync --extra syntax-planner` và model Stanza trong `IMAGE_SEARCH_PAPER_STANZA_DIR`;
+API từ chối tạo job (422) nếu thiếu model hoặc thiếu key cho chế độ lai. Job tạo trước khi có
+chế độ giữ cách trích xuất LLM cũ (`llm`) để resume không đổi checkpoint. Kết quả so sánh:
+`docs/plans/rule-based-graph-extraction.md`.
+
 Worker cần `OPENAI_API_KEY` (hoặc `GRAPH_OFFLINE_API_KEY`), `GRAPH_OFFLINE_MODEL=gpt-6-luna` và cấu hình Qdrant/Neo4j
 như [hướng dẫn offline](offline-graph.md). Khởi động worker bằng:
 
@@ -191,7 +203,7 @@ CLI trực tiếp cùng thư mục artifact của job web. Không tự chạy l�
 
 API bổ sung:
 
-- POST `/v1/admin/imports`: form graph_enabled, graph_workers, graph_max_requests.
+- POST `/v1/admin/imports`: form graph_enabled, graph_workers, graph_mode (`hybrid`|`rules`), graph_max_requests.
 - POST `/v1/admin/imports/{id}/control`: JSON action=pause|resume|cancel.
 - GET `/v1/admin/imports/{id}`: cấu hình graph và tiến độ pipeline lưu trong PostgreSQL.
 - GET `/v1/admin/imports/{id}/graph-results?phase=extraction|normalization&offset=0`: audit theo trang.

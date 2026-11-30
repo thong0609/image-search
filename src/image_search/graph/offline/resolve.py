@@ -72,6 +72,7 @@ def resolve(
     on_progress=None,
 ):
     settings.validate_endpoint()
+    settings.require_key()
     output = Path(output)
     decisions = {"entities": {}, "relations": {}, "definitions": {}}
     calls = 0

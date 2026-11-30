@@ -6,14 +6,24 @@ import queue
 import threading
 import time
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
 
 from image_search.files import read_json
+from image_search.graph.offline import hybrid
 from image_search.graph.offline.extract import atomic_json, prepare
 from image_search.graph.offline.models import Extraction, digest, output_schema
+from image_search.graph.offline.modes import (
+    MODES,
+    RULES_VERSION,
+    RuleExtractor,
+    hybrid_output,
+    hybrid_request,
+    rule_output,
+)
 
 
 def prepare_files(paths, max_chars=9000, max_records=8):
@@ -276,12 +286,19 @@ def run_parallel(
     should_stop=None,
     stream=None,
     on_batch=None,
+    mode="llm",
+    extractor=None,
 ):
     if not 1 <= workers <= 64 or (max_requests is not None and max_requests < 1) or backoff <= 0:
         raise ValueError("workers 1..64, max_requests >=1, backoff >0")
-    settings.validate_endpoint()
+    if mode not in MODES:
+        raise ValueError("Chế độ trích xuất không hợp lệ")
+    if mode != "rules":
+        settings.validate_endpoint()
+        settings.require_key()
     output = Path(output)
     prompt = Path(__file__).with_name("prompt.txt").read_text()
+    # The llm config is unchanged so existing checkpoints and paused jobs stay valid.
     config = {
         "model": settings.model,
         "base_url": settings.base_url,
@@ -290,6 +307,19 @@ def run_parallel(
         "max_tokens": settings.max_tokens,
         "request_options": settings.request_options(),
     }
+    if mode == "hybrid":
+        prompt = hybrid.PROMPT
+        config = {
+            **config,
+            "mode": "hybrid",
+            "prompt": prompt,
+            "schema": hybrid.output_schema(),
+            "rules": RULES_VERSION,
+        }
+    elif mode == "rules":
+        config = {"mode": "rules", "rules": RULES_VERSION}
+    if mode != "llm":
+        extractor = extractor or RuleExtractor()
     manifest = {
         "groups_sha256": digest(groups) if stream is None else "stream-v1",
         "config": config,
@@ -318,30 +348,52 @@ def run_parallel(
         else:
             pending_groups.append((group, key))
 
-    with httpx.Client(
-        base_url=settings.base_url.rstrip("/") + "/",
-        headers={"Authorization": "Bearer " + settings.api_key.get_secret_value()},
-        timeout=settings.timeout,
-        follow_redirects=False,
-        limits=httpx.Limits(max_connections=workers, max_keepalive_connections=workers),
+    with (
+        nullcontext()
+        if mode == "rules"
+        else httpx.Client(
+            base_url=settings.base_url.rstrip("/") + "/",
+            headers={"Authorization": "Bearer " + settings.api_key.get_secret_value()},
+            timeout=settings.timeout,
+            follow_redirects=False,
+            limits=httpx.Limits(max_connections=workers, max_keepalive_connections=workers),
+        )
     ) as client:
 
         def process(pair):
             group, key = pair
+            if mode == "rules":
+                # Local extraction: no request, no budget, same checkpoint contract.
+                started = time.monotonic()
+                extracted, types = rule_output(group, extractor)
+                saved = {
+                    "input": group,
+                    "config": config,
+                    "output": extracted,
+                    "types": types,
+                    "usage": {},
+                    "seconds": time.monotonic() - started,
+                }
+                atomic_json(output / "responses" / f"{key}.json", saved)
+                tracker.complete(group, saved)
+                return saved
+            user_input, base, base_types = (
+                hybrid_request(group, extractor) if mode == "hybrid" else (group, None, None)
+            )
             body = {
                 "model": settings.model,
                 "messages": [
                     {"role": "system", "content": prompt},
-                    {"role": "user", "content": json.dumps(group, ensure_ascii=False)},
+                    {"role": "user", "content": json.dumps(user_input, ensure_ascii=False)},
                 ],
                 **settings.request_options(),
                 "stream": False,
                 "response_format": {
                     "type": "json_schema",
                     "json_schema": {
-                        "name": "RecordTriples",
+                        "name": "MissingFacts" if mode == "hybrid" else "RecordTriples",
                         "strict": True,
-                        "schema": output_schema(),
+                        "schema": config["schema"],
                     },
                 },
             }
@@ -375,12 +427,21 @@ def run_parallel(
                             choice = raw["choices"][0]
                             if choice["finish_reason"] != "stop":
                                 raise ValueError("unfinished_output")
-                            extracted = Extraction.model_validate_json(choice["message"]["content"])
-                            extracted.check_input(group)
+                            content = choice["message"]["content"]
+                            extra = {}
+                            if mode == "hybrid":
+                                extracted, types, dropped = hybrid_output(
+                                    content, group, base, base_types
+                                )
+                                extra = {"types": types, "dropped_ungrounded": dropped}
+                            else:
+                                parsed = Extraction.model_validate_json(content)
+                                extracted = parsed.check_input(group).model_dump()
                             saved = {
                                 "input": group,
                                 "config": config,
-                                "output": extracted.model_dump(),
+                                "output": extracted,
+                                **extra,
                                 "usage": raw.get("usage", {}),
                                 "seconds": log["seconds"],
                             }

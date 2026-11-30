@@ -12,6 +12,7 @@ from image_search.files import read_json
 from image_search.graph.offline.catalog import remap, vector_text
 from image_search.graph.offline.extract import atomic_json
 from image_search.graph.offline.models import digest
+from image_search.graph.offline.modes import CLOSED_RELATIONS
 from image_search.graph.offline.resolve import PROMPT, Decision
 
 
@@ -26,6 +27,7 @@ class IncrementalNormalizer:
         transport=None,
         max_requests=None,
         workers=1,
+        semantic=True,
     ):
         self.catalog, self.settings, self.output = catalog, settings, Path(output)
         self.should_stop, self.on_progress = should_stop, on_progress
@@ -60,14 +62,19 @@ class IncrementalNormalizer:
         self.stats["retry_waiting"] = 0
         self.stats["retry_seconds"] = 0
         self.stats.setdefault("request_seconds", 0)
-        settings.validate_endpoint()
-        self.client = httpx.Client(
-            base_url=settings.base_url.rstrip("/") + "/",
-            headers={"Authorization": "Bearer " + settings.api_key.get_secret_value()},
-            timeout=settings.timeout,
-            follow_redirects=False,
-            transport=transport,
-        )
+        # semantic=False (rules mode): exact catalog matches only, no LLM decisions.
+        self.semantic = semantic
+        self.client = None
+        if semantic:
+            settings.validate_endpoint()
+            settings.require_key()
+            self.client = httpx.Client(
+                base_url=settings.base_url.rstrip("/") + "/",
+                headers={"Authorization": "Bearer " + settings.api_key.get_secret_value()},
+                timeout=settings.timeout,
+                follow_redirects=False,
+                transport=transport,
+            )
 
     def check(self):
         if self.stopped.is_set():
@@ -227,6 +234,11 @@ class IncrementalNormalizer:
             ),
         }
         if kind == "entities":
+            # Keep a known type; an unknown/default one yields to the incoming row's type.
+            if target.get("semantic_type") in (None, "Unknown", "Object") and row.get(
+                "semantic_type"
+            ):
+                merged["semantic_type"] = row["semantic_type"]
             merged["source_scopes"] = sorted(
                 set(target.get("source_scopes", [target.get("scope")]) + [row["scope"]]) - {None}
             )
@@ -259,6 +271,14 @@ class IncrementalNormalizer:
                             if target is not None:
                                 self.stats["exact_matches"] += 1
                         if target is not None:
+                            target = self.safe_target(kind, row, target, artifact, local)
+                            with self.lock:
+                                self.commit(kind, row, target, local)
+                            continue
+                        closed = kind == "relations" and row["name"] in CLOSED_RELATIONS
+                        if not self.semantic or closed:
+                            # Closed relation names never merge into free-form ones.
+                            target = self.catalog.store(kind, dict(row), self.catalog.embed(row))
                             target = self.safe_target(kind, row, target, artifact, local)
                             with self.lock:
                                 self.commit(kind, row, target, local)
@@ -331,4 +351,5 @@ class IncrementalNormalizer:
         return excluded
 
     def close(self):
-        self.client.close()
+        if self.client is not None:
+            self.client.close()

@@ -8,6 +8,7 @@ import sqlalchemy as sa
 from image_search.adapters.postgres.schema import jobs
 from image_search.files import read_json
 from image_search.graph.offline.extract import Settings, atomic_json
+from image_search.graph.offline.modes import graph_mode
 from image_search.graph.offline.parallel import run_parallel
 from image_search.ingestion.stages import StageProgress, StageQueue
 
@@ -150,6 +151,7 @@ class ImageGraphStream:
                     offline.folder / "stream-extract",
                     Settings(max_tokens=8192),
                     None,
+                    mode=graph_mode(offline.root),
                     workers=offline.root["payload"]["graph"]["workers"],
                     stream=self.queue,
                     on_progress=tracking,
