@@ -3,12 +3,17 @@
 import { useState, type FormEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
+import { LogOut } from "lucide-react";
+import { Brand } from "@/components/brand";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardHeader } from "@/components/ui/card";
+import { Field, Input } from "@/components/ui/field";
+import { Alert, Loading, Page, PageHeader } from "@/components/ui/page";
 import { apiRequest } from "@/lib/api/client";
 import { useAuth, authMessage } from "./auth-provider";
+import { SignInRequired } from "./require-admin";
 
-export const fieldClass =
-  "w-full rounded-lg border border-input bg-background px-3 py-2 outline-offset-2";
 export function LoginScreen() {
   const { login } = useAuth();
   const router = useRouter();
@@ -38,47 +43,48 @@ export function LoginScreen() {
     }
   }
   return (
-    <main className="mx-auto max-w-md space-y-6 px-5 py-16">
-      <h1 className="text-3xl font-semibold">Đăng nhập</h1>
-      <p className="text-muted-foreground">
-        Đăng nhập để xem chi tiết và tải ảnh trong kho.
-      </p>
-      <form onSubmit={submit} className="space-y-5">
-        <label className="block space-y-2">
-          <span>Email</span>
-          <input
-            className={fieldClass}
-            name="email"
-            type="email"
-            autoComplete="username"
-            required
-            maxLength={254}
-          />
-        </label>
-        <label className="block space-y-2">
-          <span>Mật khẩu</span>
-          <input
-            className={fieldClass}
-            name="password"
-            type="password"
-            autoComplete="current-password"
-            required
-            maxLength={1024}
-          />
-        </label>
-        {error && (
-          <p role="alert" className="text-red-700">
-            {error}
+    <main className="flex min-h-dvh flex-col items-center justify-center gap-8 px-4 py-10">
+      <Brand />
+      <Card className="w-full max-w-sm space-y-6 border-t-[3px] border-t-gold p-6 sm:p-8">
+        <div>
+          <h1 className="text-2xl font-semibold">Đăng nhập</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Đăng nhập để xem chi tiết và tải ảnh trong kho.
           </p>
-        )}
-        <Button type="submit" disabled={busy}>
-          {busy ? "Đang đăng nhập…" : "Đăng nhập"}
-        </Button>
-      </form>
-      <p className="text-sm text-muted-foreground">
-        Liên hệ quản trị viên để được cấp tài khoản hoặc hỗ trợ mật khẩu.
-      </p>
-      <Link href="/" className="text-primary">
+        </div>
+        <form onSubmit={submit} className="space-y-4">
+          <Field label="Email">
+            <Input
+              name="email"
+              type="email"
+              autoComplete="username"
+              required
+              maxLength={254}
+            />
+          </Field>
+          <Field label="Mật khẩu">
+            <Input
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              required
+              maxLength={1024}
+            />
+          </Field>
+          {error && (
+            <Alert role="alert" tone="danger">
+              {error}
+            </Alert>
+          )}
+          <Button type="submit" className="w-full" disabled={busy}>
+            {busy ? "Đang đăng nhập…" : "Đăng nhập"}
+          </Button>
+        </form>
+        <p className="text-xs text-muted-foreground">
+          Liên hệ quản trị viên để được cấp tài khoản hoặc hỗ trợ mật khẩu.
+        </p>
+      </Card>
+      <Link href="/" className="text-sm text-primary underline">
         Tiếp tục tìm ảnh với tư cách khách
       </Link>
     </main>
@@ -90,12 +96,10 @@ export function AccountScreen() {
   const router = useRouter();
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  if (!ready) return <p className="p-8">Đang kiểm tra tài khoản…</p>;
+  if (!ready) return <Loading>Đang kiểm tra tài khoản…</Loading>;
   if (!user)
     return (
-      <main className="p-8">
-        <Link href="/login?returnTo=/account">Đăng nhập để xem tài khoản</Link>
-      </main>
+      <SignInRequired returnTo="/account" title="Đăng nhập để xem tài khoản" />
     );
   async function change(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -124,62 +128,71 @@ export function AccountScreen() {
     }
   }
   return (
-    <main className="mx-auto max-w-lg space-y-7 px-5 py-12">
-      <h1 className="text-3xl font-semibold">Tài khoản</h1>
-      <div>
-        <p>{user.display_name}</p>
-        <p className="text-muted-foreground">
-          {user.email} ·{" "}
+    <Page className="max-w-2xl">
+      <PageHeader title="Tài khoản" />
+      <Card className="flex flex-wrap items-center gap-4 p-5">
+        <span
+          aria-hidden
+          className="grid size-14 place-items-center rounded-full bg-primary text-xl font-semibold text-primary-foreground"
+        >
+          {user.display_name.trim().charAt(0).toUpperCase()}
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="font-semibold">{user.display_name}</p>
+          <p className="truncate text-sm text-muted-foreground">{user.email}</p>
+        </div>
+        <Badge tone={user.role === "admin" ? "accent" : "neutral"}>
           {user.role === "admin" ? "Quản trị viên" : "Người dùng"}
-        </p>
-      </div>
-      <form className="space-y-4" onSubmit={change}>
-        <h2 className="text-xl">Đổi mật khẩu</h2>
-        {[
-          ["current_password", "Mật khẩu hiện tại"],
-          ["new_password", "Mật khẩu mới (ít nhất 12 ký tự)"],
-          ["confirm", "Nhập lại mật khẩu mới"],
-        ].map(([name, label]) => (
-          <label key={name} className="block space-y-2">
-            <span>{label}</span>
-            <input
-              className={fieldClass}
-              name={name}
-              type="password"
-              autoComplete={
-                name === "current_password"
-                  ? "current-password"
-                  : "new-password"
-              }
-              required
-              minLength={name === "current_password" ? 1 : 12}
-              maxLength={1024}
-            />
-          </label>
-        ))}
-        <p className="text-sm text-muted-foreground">
-          Đổi mật khẩu sẽ đăng xuất trên mọi thiết bị.
-        </p>
-        <Button disabled={busy}>Đổi mật khẩu</Button>
-      </form>
+        </Badge>
+        <Button
+          variant="outline"
+          onClick={async () => {
+            try {
+              await logout();
+              router.replace("/");
+            } catch (error) {
+              setMessage(authMessage(error));
+            }
+          }}
+        >
+          <LogOut />
+          Đăng xuất
+        </Button>
+      </Card>
       {message && (
-        <p role="alert" className="text-red-700">
+        <Alert role="alert" tone="danger">
           {message}
-        </p>
+        </Alert>
       )}
-      <Button
-        variant="outline"
-        onClick={async () => {
-          try {
-            await logout();
-            router.replace("/");
-          } catch (error) {
-            setMessage(authMessage(error));
-          }
-        }}
-      >
-        Đăng xuất
-      </Button>
-    </main>
+      <Card>
+        <CardHeader
+          title="Đổi mật khẩu"
+          description="Đổi mật khẩu sẽ đăng xuất trên mọi thiết bị."
+        />
+        <form className="max-w-sm space-y-4 p-5" onSubmit={change}>
+          {[
+            ["current_password", "Mật khẩu hiện tại"],
+            ["new_password", "Mật khẩu mới (ít nhất 12 ký tự)"],
+            ["confirm", "Nhập lại mật khẩu mới"],
+          ].map(([name, label]) => (
+            <Field key={name} label={label}>
+              <Input
+                name={name}
+                type="password"
+                autoComplete={
+                  name === "current_password"
+                    ? "current-password"
+                    : "new-password"
+                }
+                required
+                minLength={name === "current_password" ? 1 : 12}
+                maxLength={1024}
+              />
+            </Field>
+          ))}
+          <Button disabled={busy}>Đổi mật khẩu</Button>
+        </form>
+      </Card>
+    </Page>
   );
 }

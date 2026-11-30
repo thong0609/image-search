@@ -116,3 +116,18 @@ def test_hybrid_schema_is_closed_and_ungrounded_facts_are_dropped():
     kept, dropped = added_facts([result, {"input": {}, "error": "x"}])
     assert [f["target"] for _, f in kept] == ["sắt"]
     assert [f["target"] for _, f in dropped] == ["đỏ"]
+
+
+def test_names_drop_counts_and_join_only_adjacent_words():
+    # "Một chiếc xe khách" and "số 81 biển hiệu": counts/numbers are not part of names.
+    result = extract(
+        words(
+            ("Một", 3, "nummod", "NUM"),
+            ("chiếc", 3, "clf", "NOUN"),
+            ("xe khách", 0, "root", "NOUN"),
+            ("81", 5, "nummod", "NUM"),
+            ("biển hiệu", 3, "nmod", "NOUN"),
+        )
+    )
+    assert "xe khách" in result.entities and "biển hiệu" in result.entities
+    assert not any(name.startswith(("một", "81")) for name in result.entities)

@@ -6,6 +6,12 @@ from image_search.adapters.qdrant.metadata import name_key
 from image_search.graph.extraction import digest
 
 
+@pytest.fixture(autouse=True)
+def _paper_fallback_off(monkeypatch):
+    """Tests do not inherit the developer's .env flag; tests that need it set it."""
+    monkeypatch.setenv("IMAGE_SEARCH_PAPER_FALLBACK", "false")
+
+
 @pytest.fixture
 def graph_case():
     def node(eid, name, kind, category, source_ids):

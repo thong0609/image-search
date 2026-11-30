@@ -479,10 +479,24 @@ def extract(words):
             kind = attribute_type(child["text"]) if child["upos"] in NOUNS | {"ADJ"} else None
             if base in PHRASE_DEPRELS and kind:
                 attrs.append((child, kind))
-            elif base in PHRASE_DEPRELS and child["upos"] in NOUNS | {"NUM"}:
+            elif (
+                base in PHRASE_DEPRELS
+                and base not in {"nummod", "det"}
+                and (child["upos"] in NOUNS or child["upos"] == "NUM" and child["id"] > head["id"])
+            ):  # numbers before the head are counts or house numbers, not part of the name
                 parts.append(child)
+        # Only the contiguous run around the head: joined distant words are not a name.
         parts.sort(key=lambda w: w["id"])
-        return " ".join(w["text"] for w in parts), attrs
+        index = parts.index(head)
+        start, end = index, index
+        while start > 0 and parts[start - 1]["id"] == parts[start]["id"] - 1:
+            start -= 1
+        while end < len(parts) - 1 and parts[end + 1]["id"] == parts[end]["id"] + 1:
+            end += 1
+        words = [w["text"] for w in parts[start : end + 1]]
+        while len(words) > 1 and normalize(words[0]) in WRAPPER_INDEX:
+            words = words[1:]  # "Một xe khách" → "xe khách"
+        return " ".join(words), attrs
 
     for w in words:
         if (

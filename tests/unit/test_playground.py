@@ -200,3 +200,16 @@ def test_retrieval_failure_preserves_plan_without_leaking_error(model):
     assert result["execution"]["status"] == "execution_error"
     assert result["execution"]["groups"] == []
     assert "secret" not in str(result)
+
+
+def test_paper_fallback_skips_the_model_and_searches_without_a_plan(model, monkeypatch):
+    monkeypatch.setenv("IMAGE_SEARCH_PAPER_FALLBACK", "true")
+    service = PlaygroundService(SearchService("/unused"))
+    service.search.load = Mock()
+    service.search.retrieve = Mock(
+        return_value={"groups": [], "timing_ms": {"embedding": 0, "retrieval": 0}}
+    )
+    result = service.run("bến đò có cổng chào lớn", "search", "hybrid")
+    model.assert_not_called()
+    assert result["planner"]["route"] == "paper_fallback" and result["planner"]["plan"] is None
+    service.search.retrieve.assert_called_once_with("bến đò có cổng chào lớn", None, "hybrid")

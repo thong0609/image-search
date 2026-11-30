@@ -3,7 +3,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/api/client";
 import { Button } from "@/components/ui/button";
-import { fieldClass } from "@/features/auth/account-screen";
+import { Field, Input, Select } from "@/components/ui/field";
 export function filtersFromParams(params: {
   get: (key: string) => string | null;
 }) {
@@ -33,8 +33,9 @@ export function SearchFilters() {
   });
   return (
     <form
+      id="search-filters"
       aria-label="Bộ lọc ảnh"
-      className="flex flex-wrap items-end gap-3 border-b px-6 py-3 text-sm"
+      className="mx-4 mt-4 grid items-end gap-4 rounded-xl border border-input bg-surface p-4 shadow-xs sm:mx-6 sm:grid-cols-2 xl:grid-cols-[repeat(4,minmax(0,1fr))_auto]"
       onSubmit={(event) => {
         event.preventDefault();
         const values = new FormData(event.currentTarget);
@@ -44,12 +45,12 @@ export function SearchFilters() {
         router.push(`/?${next}`);
       }}
     >
-      <label className="flex flex-col gap-1">
-        Kho ảnh
-        <select
+      <Field label="Kho ảnh">
+        <Select
           name="collection"
+          // Danh sách kho về sau lần render đầu; key để chọn lại đúng kho.
+          key={data ? "ready" : "loading"}
           defaultValue={params.get("collection") ?? ""}
-          className={fieldClass}
         >
           <option value="">Tất cả</option>
           {data?.items.map((item) => (
@@ -57,51 +58,47 @@ export function SearchFilters() {
               {item.name}
             </option>
           ))}
-        </select>
-      </label>
-      <label className="flex flex-col gap-1">
-        Hướng ảnh
-        <select
+        </Select>
+      </Field>
+      <Field label="Hướng ảnh">
+        <Select
           name="orientation"
           defaultValue={params.get("orientation") ?? ""}
-          className={fieldClass}
         >
           <option value="">Tất cả</option>
           <option value="landscape">Ngang</option>
           <option value="portrait">Dọc</option>
           <option value="square">Vuông</option>
-        </select>
-      </label>
-      <label className="flex flex-col gap-1">
-        Rộng tối thiểu (px)
-        <input
-          className={`${fieldClass} max-w-36`}
+        </Select>
+      </Field>
+      <Field label="Rộng tối thiểu (px)">
+        <Input
           type="number"
           name="min_width"
           min={1}
           defaultValue={params.get("min_width") ?? ""}
         />
-      </label>
-      <label className="flex flex-col gap-1">
-        Cao tối thiểu (px)
-        <input
-          className={`${fieldClass} max-w-36`}
+      </Field>
+      <Field label="Cao tối thiểu (px)">
+        <Input
           type="number"
           name="min_height"
           min={1}
           defaultValue={params.get("min_height") ?? ""}
         />
-      </label>
-      <Button variant="outline">Áp dụng</Button>
-      <Button
-        type="button"
-        variant="outline"
-        onClick={() =>
-          router.push(`/?q=${encodeURIComponent(params.get("q") ?? "")}`)
-        }
-      >
-        Xóa bộ lọc
-      </Button>
+      </Field>
+      <div className="flex gap-2 sm:col-span-2 xl:col-span-1">
+        <Button>Áp dụng</Button>
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() =>
+            router.push(`/?q=${encodeURIComponent(params.get("q") ?? "")}`)
+          }
+        >
+          Xóa bộ lọc
+        </Button>
+      </div>
     </form>
   );
 }

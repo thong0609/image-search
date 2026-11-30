@@ -37,6 +37,7 @@ class IncrementalNormalizer:
         self.lock = RLock()
         self.stopped = Event()
         self.ledger_path = self.output / "mapping.json"
+        self.ledger_dirty = False
         self.mapping = (
             read_json(self.ledger_path)
             if self.ledger_path.exists()
@@ -63,7 +64,10 @@ class IncrementalNormalizer:
         self.stats["retry_seconds"] = 0
         self.stats.setdefault("request_seconds", 0)
         # semantic=False (rules mode): exact catalog matches only, no LLM decisions.
+        # Nothing reads the registry back within a batch then, so writes are batched.
         self.semantic = semantic
+        if not semantic and hasattr(catalog, "buffer"):
+            catalog.buffer = {}
         self.client = None
         if semantic:
             settings.validate_endpoint()
@@ -246,9 +250,10 @@ class IncrementalNormalizer:
                 set(target.get("record_ids", []) + row.get("record_ids", []))
             )
         self.catalog.store(kind, merged)
-        self.mapping[kind][row["id"]] = target["id"]
+        if self.mapping[kind].get(row["id"]) != target["id"]:
+            self.mapping[kind][row["id"]] = target["id"]
+            self.ledger_dirty = True
         local[kind][row["id"]] = target["id"]
-        atomic_json(self.ledger_path, self.mapping)
         self.report()
 
     def process(self, artifact):
@@ -257,6 +262,22 @@ class IncrementalNormalizer:
         with ThreadPoolExecutor(max_workers=self.workers) as pool:
             for kind in local:
                 rows = artifact[kind]
+                # Exact-only path: embed every row that will be stored in one encoder call.
+                ready = {}
+                if not self.semantic or kind == "relations":
+                    pending_rows = [
+                        dict(r)
+                        for r in rows
+                        if self.mapping[kind].get(r["id"]) not in self.catalog.rows[kind]
+                        and (
+                            r["name"] in CLOSED_RELATIONS
+                            if kind == "relations"
+                            else self.catalog.exact(kind, r) is None
+                        )
+                        and (not self.semantic or r["name"] in CLOSED_RELATIONS)
+                    ]
+                    vectors = self.catalog.embed_many(pending_rows)
+                    ready = {r["id"]: v for r, v in zip(pending_rows, vectors, strict=True)}
                 for start in range(0, len(rows), self.workers):
                     pending = []
                     for raw in rows[start : start + self.workers]:
@@ -266,7 +287,15 @@ class IncrementalNormalizer:
                             row["source_scopes"] = [row["scope"]]
                         previous = self.mapping[kind].get(row["id"])
                         target = self.catalog.rows[kind].get(previous)
-                        if target is None:
+                        closed_name = kind == "relations" and row["name"] in CLOSED_RELATIONS
+                        if target is not None and closed_name and target["name"] != row["name"]:
+                            target = None  # a closed relation never keeps another name
+                        if target is None and closed_name:
+                            # Same name only: aliases from earlier free-form merges (for
+                            # example INCLUDES listing HAS_PART) must not rename it.
+                            same = self.catalog.rows[kind].get(row["id"])
+                            target = same if same and same["name"] == row["name"] else None
+                        elif target is None:
                             target = self.catalog.exact(kind, row)
                             if target is not None:
                                 self.stats["exact_matches"] += 1
@@ -278,7 +307,10 @@ class IncrementalNormalizer:
                         closed = kind == "relations" and row["name"] in CLOSED_RELATIONS
                         if not self.semantic or closed:
                             # Closed relation names never merge into free-form ones.
-                            target = self.catalog.store(kind, dict(row), self.catalog.embed(row))
+                            vector = ready.get(row["id"])
+                            if vector is None:
+                                vector = self.catalog.embed(row)
+                            target = self.catalog.store(kind, dict(row), vector)
                             target = self.safe_target(kind, row, target, artifact, local)
                             with self.lock:
                                 self.commit(kind, row, target, local)
@@ -324,6 +356,14 @@ class IncrementalNormalizer:
                         target = self.safe_target(kind, row, target, artifact, local)
                         with self.lock:
                             self.commit(kind, row, target, local)
+        # Registry first, then the ledger: the ledger never points at unwritten rows.
+        flush = getattr(self.catalog, "flush", None)
+        if flush is not None:
+            flush()
+        # One ledger write per artifact: rewriting the whole mapping per row was quadratic.
+        if self.ledger_dirty:
+            atomic_json(self.ledger_path, self.mapping)
+            self.ledger_dirty = False
         return remap(artifact, local, self.catalog)
 
     def safe_target(self, kind, row, target, artifact, local):
