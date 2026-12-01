@@ -19,6 +19,7 @@ export type ImageResult = {
   image_id: string;
   image_url: string;
   score: number;
+  match?: "strong" | "related";
   caption: string;
   entity_names: string[];
 };
@@ -30,6 +31,13 @@ export type Group = {
   entity_scope: string[] | null;
   verification_status?: string;
 };
+export type PaperFallback = {
+  mode: string;
+  graph_scopes?: number;
+  place_scopes?: number;
+  locations?: string[];
+  error_type?: string;
+};
 export type RunResult = {
   text: string;
   mode: "planner" | "search";
@@ -38,12 +46,10 @@ export type RunResult = {
     status: string;
     plan: Plan | null;
     error_code: string | null;
-    model_requested: string | null;
+    /** heuristic: luật cục bộ lập kế hoạch; paper_fallback: tìm cả câu, xếp lại theo graph. */
     route?: string;
-    prompt_version: string;
-    input_tokens: number | null;
-    output_tokens: number | null;
-    cached_input_tokens: number | null;
+    reason?: string;
+    version?: string | null;
   };
   execution: {
     status: string;
@@ -51,13 +57,8 @@ export type RunResult = {
     message?: string;
     groups: Group[];
     trace: unknown[];
-    paper_fallback?: { mode: string; locations?: string[] };
+    paper_fallback?: PaperFallback;
   } | null;
-  timing_ms: {
-    planner: number;
-    startup: number;
-    embedding: number;
-    retrieval: number;
-    total: number;
-  };
+  /** planner, startup, embedding, retrieval, total và các mốc chi tiết khác (ms). */
+  timing_ms: Record<string, number>;
 };

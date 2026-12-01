@@ -18,7 +18,7 @@ import { Alert, EmptyState, Page, PageHeader } from "@/components/ui/page";
 import { RequireAdmin } from "@/features/auth/require-admin";
 import { apiRequest, ApiError } from "@/lib/api/client";
 import { cn } from "@/lib/utils";
-import type { RunResult, Step } from "./types";
+import type { PaperFallback, RunResult, Step } from "./types";
 
 const examples = [
   {
@@ -55,20 +55,42 @@ function statusLabel(status: string) {
 function seconds(ms: number) {
   return `${(ms / 1000).toFixed(2)} s`;
 }
+const timingLabels: Record<string, string> = {
+  planner: "Planner",
+  startup: "Nạp dữ liệu / model",
+  embedding: "Embedding",
+  retrieval: "Retrieval",
+  queue: "Chờ lượt",
+  preparation: "Chuẩn bị",
+  paper_parse: "Paper: phân tích câu",
+  paper_query: "Paper: truy vấn graph",
+  paper_pending: "Paper: chờ kết quả",
+  paper_wait: "Paper: tổng chờ",
+  total: "Tổng",
+};
+const paperModes: Record<string, string> = {
+  compiled: "Đã dựng đầy đủ điều kiện graph",
+  partial: "Dựng được một phần điều kiện graph",
+  relaxed: "Nới điều kiện graph mới tìm được nơi phù hợp",
+  empty: "Điều kiện graph không khớp nơi nào",
+  no_relation: "Câu chỉ nêu tên, không có quan hệ để lọc graph",
+  unresolved: "Không nhận ra thực thể hoặc quan hệ trong câu",
+  timeout: "Quá thời gian chờ, giữ thứ hạng tìm theo cả câu",
+  error: "Lỗi khi phân tích, giữ thứ hạng tìm theo cả câu",
+};
 function plannerSource(planner: RunResult["planner"]) {
+  if (planner.route === "heuristic") return "Luật cục bộ (heuristic)";
   if (planner.route === "paper_fallback")
-    return "Không dùng LLM (paper fallback)";
-  if (planner.route === "heuristic") return "Heuristic";
-  return planner.model_requested ?? "Heuristic";
+    return "Paper fallback (Stanza + graph)";
+  return "Không có kế hoạch";
 }
-function plannerError(code: string | null) {
-  if (code === "api_http_429")
-    return "OpenAI đang giới hạn lượt gọi hoặc hết quota. Kiểm tra tài khoản API.";
-  if (code === "api_http_401" || code === "api_http_403")
-    return "OpenAI không chấp nhận API key hoặc quyền truy cập model.";
-  if (code === "api_timeout")
-    return "OpenAI phản hồi quá thời gian chờ. Bạn có thể chủ động thử lại.";
-  return `Planner chưa tạo được kế hoạch (${code ?? "không rõ lỗi"}).`;
+function paperSummary(paper: PaperFallback | undefined) {
+  if (!paper) return "";
+  const mode = paperModes[paper.mode] ?? paper.mode;
+  const places = paper.locations?.length
+    ? ` Địa danh: ${paper.locations.join(", ")}.`
+    : "";
+  return ` ${mode}.${places}`;
 }
 function Code({ value }: { value: unknown }) {
   return (
@@ -274,9 +296,10 @@ function PlaygroundForm() {
             </div>
           </div>
           <p className="text-xs text-muted-foreground">
-            Câu heuristic không xử lý được: gọi OpenAI API, hoặc tìm theo graph
-            và địa danh nếu bật chế độ không dùng LLM. Ảnh được tìm trong
-            dataset hiện có.
+            Luật cục bộ lập kế hoạch khi nhận ra tên nơi trong catalog. Câu
+            không lập được kế hoạch sẽ tìm theo nguyên câu rồi xếp lại theo
+            graph và địa danh (paper fallback). Không gọi LLM; ảnh được tìm
+            trong dataset hiện có.
           </p>
         </form>
       </Card>
@@ -294,8 +317,8 @@ function PlaygroundForm() {
                 Đang lập kế hoạch và xử lý yêu cầu
               </p>
               <p className="text-sm text-muted-foreground">
-                OpenAI có thể cần vài chục giây. Lần tìm ảnh đầu tiên còn cần
-                nạp model.
+                Lần chạy đầu tiên sau khi khởi động có thể cần nạp model
+                embedding và Stanza.
               </p>
             </div>
           </Card>
@@ -315,15 +338,20 @@ function PlaygroundForm() {
                 {[
                   [
                     "Planner phân loại",
-                    plan?.query_type ??
-                      (result.planner.route === "paper_fallback"
-                        ? "Không dùng LLM"
-                        : "Lỗi planner"),
+                    plan?.query_type ?? "Không có kế hoạch",
                   ],
-                  ["Tổng thời gian", seconds(result.timing_ms.total)],
+                  ["Tổng thời gian", seconds(result.timing_ms.total ?? 0)],
                   [
-                    "Token vào / ra",
-                    `${result.planner.input_tokens ?? "—"} / ${result.planner.output_tokens ?? "—"}`,
+                    "Ảnh khớp",
+                    result.mode === "search"
+                      ? groups.reduce(
+                          (sum, group) =>
+                            sum +
+                            group.results.filter((r) => r.match === "strong")
+                              .length,
+                          0,
+                        )
+                      : "Chưa tìm ảnh",
                   ],
                   [
                     "Ảnh trả về",
@@ -341,17 +369,15 @@ function PlaygroundForm() {
             </Card>
             {result.planner.route === "paper_fallback" && (
               <Alert tone="info">
-                Không gọi LLM: heuristic không lập được kế hoạch. Kết quả tìm
-                theo nguyên câu, ưu tiên ảnh trong phạm vi graph
-                {result.execution?.paper_fallback?.locations?.length
-                  ? ` và địa danh ${result.execution.paper_fallback.locations.join(", ")}`
-                  : ""}
-                .
+                Luật cục bộ không lập được kế hoạch. Kết quả tìm theo nguyên
+                câu, ưu tiên ảnh thuộc nơi graph và địa danh tìm được.
+                {paperSummary(result.execution?.paper_fallback)}
               </Alert>
             )}
             {result.planner.status !== "ok" && (
               <Alert role="alert" tone="danger">
-                {plannerError(result.planner.error_code)}
+                Planner chưa tạo được kế hoạch (
+                {result.planner.error_code ?? "không rõ lỗi"}).
               </Alert>
             )}
             {plan?.needs_clarification && (
@@ -386,8 +412,8 @@ function PlaygroundForm() {
                         </div>
                       ))}
                       <p className="mt-3 text-xs text-muted-foreground">
-                        Loại câu hỏi và các bước ở trên do planner dự đoán, có
-                        thể chưa chính xác.
+                        Loại câu hỏi và các bước ở trên do luật cục bộ suy ra,
+                        có thể chưa chính xác.
                       </p>
                     </div>
                   </Card>
@@ -471,8 +497,11 @@ function PlaygroundForm() {
                                   <p className="line-clamp-3 text-xs text-muted-foreground">
                                     {row.caption}
                                   </p>
-                                  <span className="block text-xs text-muted-foreground tabular-nums">
+                                  <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
                                     Điểm xếp hạng: {row.score.toFixed(4)}
+                                    {row.match === "strong" && (
+                                      <Badge tone="success">Khớp</Badge>
+                                    )}
                                   </span>
                                 </figcaption>
                               </figure>
@@ -499,17 +528,7 @@ function PlaygroundForm() {
                     {Object.entries(result.timing_ms).map(([name, value]) => (
                       <div key={name}>
                         <dt className="text-xs text-muted-foreground">
-                          {
-                            (
-                              {
-                                planner: "Planner",
-                                startup: "Nạp dữ liệu / model",
-                                embedding: "Embedding",
-                                retrieval: "Retrieval",
-                                total: "Tổng",
-                              } as Record<string, string>
-                            )[name]
-                          }
+                          {timingLabels[name] ?? name}
                         </dt>
                         <dd className="font-semibold tabular-nums">
                           {seconds(value)}
