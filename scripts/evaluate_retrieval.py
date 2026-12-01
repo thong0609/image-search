@@ -11,6 +11,7 @@ from image_search.files import read_jsonl, write_json
 
 METRICS = {
     "R@10": "known_recall@10",
+    "R@10 trần": "capped_recall@10",
     "nDCG@10": "known_ndcg@10",
     "đủ@10": "all_targets_complete@10",
     "đích@1": "first@1",

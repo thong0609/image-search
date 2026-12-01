@@ -53,6 +53,9 @@ class SearchQuery(BaseModel):
 
 class SearchItem(BaseModel):
     id: str
+    match: Literal["strong", "related"] = Field(
+        default="related", description="strong: khớp nơi graph hoặc từ khóa; related: gần giống"
+    )
     title: str
     caption: str
     width: int | None

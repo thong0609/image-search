@@ -99,6 +99,32 @@ def keyword_search(text, index, top_k):
     return [{"image_id": index["image_ids"][i], "score": float(scores[i])} for i in order[:top_k]]
 
 
+# Từ đệm của lời yêu cầu, so khớp trước khi bỏ dấu để không trùng "cổ", "cờ", "tím"...
+REQUEST_FILLER = re.compile(
+    r"(?<!\w)(?:cho (?:tôi|mình|em|xem)|ảnh|hình|tìm|xem|có|của|ở|và|là|những|các|một|giúp|lấy)"
+    r"(?!\w)"
+)
+
+
+def keyword_coverage(text, index):
+    """{image_id: tỷ lệ IDF của từ trong câu có mặt ở metadata ảnh}; từ ngoài kho vẫn tính mẫu."""
+    import numpy as np
+
+    text = REQUEST_FILLER.sub(" ", unicodedata.normalize("NFC", text.casefold()))
+    size = len(index["image_ids"])
+    covered = np.zeros(size, dtype=np.float64)
+    total = 0.0
+    for term in set(tokenize(text)):
+        matches = index["postings"].get(term, [])
+        idf = math.log(1 + (size - len(matches) + 0.5) / (len(matches) + 0.5))
+        total += idf
+        if matches:
+            covered[[row[0] for row in matches]] += idf
+    if not total:
+        return {}
+    return {index["image_ids"][i]: float(covered[i] / total) for i in np.flatnonzero(covered)}
+
+
 @timed("fusion_ms")
 def fuse_rankings(rankings, top_k, rrf_k):
     """RRF chuẩn, trọng số bằng nhau: mỗi nhánh đóng góp 1 / (k + rank), rank bắt đầu từ 1."""

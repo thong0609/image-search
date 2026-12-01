@@ -30,6 +30,9 @@ class SearchPreparation:
         self.failed = False
         try:
             self.search.prepare()
+            warm = getattr(self.search, "warm_requests", None)
+            if callable(warm):
+                warm()
         except Exception as error:
             self.failed = True
             logging.getLogger(__name__).error("Search preparation failed: %s", type(error).__name__)

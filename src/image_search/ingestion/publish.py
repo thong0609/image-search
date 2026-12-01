@@ -105,7 +105,7 @@ class Publisher:
                 return
             staged.sort(key=lambda p: p.payload["record"]["record_id"])
             payloads = copy.deepcopy(source.payloads)
-            vectors = {iid: source.vector_for(iid) for iid in old["image_ids"]}
+            vectors = source.vectors_for(list(old["image_ids"]))
             collections = {}
             # New revisions replace the previous logical record wherever it lived.
             changed = {

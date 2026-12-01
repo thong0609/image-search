@@ -85,5 +85,9 @@ cd frontend && npm run dev   # http://127.0.0.1:3000
 
 `/v1/search` trả `groups` (mỗi mục tiêu: `label`, `approximate`, `items` gồm `id`, `title`, `caption`,
 kích thước, `source_url`, `source_name`), `question` khi cần làm rõ, `planned=false` khi planner lỗi và
-chỉ tìm bằng nguyên câu. `plan_cached=true` khi dùng lại kế hoạch của câu đã hỏi. Lỗi hạ tầng trả 503, không lộ chi tiết. Đây là bản demo, rút gọn so với
+chỉ tìm bằng nguyên câu. Mỗi ảnh có `match`: `strong` khi thuộc nơi graph đã xác minh (kể cả nơi paper planner
+tìm được bằng graph) hoặc metadata phủ ≥ `IMAGE_SEARCH_RETRIEVAL_KEYWORD_MATCH_COVERAGE` (mặc định 0.75)
+trọng số IDF của câu sau khi bỏ từ đệm ("ảnh", "tìm", "có"...); còn lại `related`.
+Ảnh `strong` đứng trước; giao diện chèn vạch "Ảnh gần giống" trước nhóm `related`. Cosine SigLIP2 không dùng
+làm tín hiệu vì không tách được câu có/không có trong kho. `plan_cached=true` khi dùng lại kế hoạch của câu đã hỏi. Lỗi hạ tầng trả 503, không lộ chi tiết. Đây là bản demo, rút gọn so với
 [đặc tả API](../design/api-contract.md): chưa có bộ lọc, phân trang và đăng nhập.

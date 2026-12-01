@@ -1,5 +1,5 @@
 from threading import Event
-from unittest.mock import MagicMock, Mock
+from unittest.mock import MagicMock, Mock, call
 
 from fastapi.testclient import TestClient
 
@@ -68,13 +68,14 @@ def test_preparation_warms_text_encoder_and_retrieval_without_planner(tmp_path):
     service.encoder = Mock()
     service.encoder.encode_texts.return_value = (["vector"], [{}])
     service.engine = Mock()
+    service.engine.settings.rerank_model = ""
     service.plan = Mock(side_effect=AssertionError("No paid planner during startup"))
     preparation = SearchPreparation(service)
     preparation.close()
     assert preparation.status == "ready"
-    service.load.assert_called_once_with(refresh=True)
-    service.encoder.encode_texts.assert_called_once_with(["ảnh"])
-    service.engine.search.assert_called_once_with("ảnh", "vector", "hybrid", 1)
+    assert service.load.call_args_list[0] == call(refresh=True)
+    assert service.encoder.encode_texts.call_args_list[0] == call(["ảnh"])
+    assert service.engine.search.call_args_list[0] == call("ảnh", "vector", "hybrid", 1)
     service.plan.assert_not_called()
 
 
@@ -194,3 +195,16 @@ def test_search_cannot_trigger_lazy_model_reload_after_publication(tmp_path):
     with pytest.raises(ValueError, match="chuẩn bị ở nền"):
         service.load()
     service.refresh_requested.assert_called_once()
+
+
+def test_request_warm_up_never_calls_the_paid_planner_or_blocks_readiness(tmp_path):
+    service = SearchService(tmp_path)
+    service.load = Mock()
+    service.prepare = Mock()
+    service.plan = Mock(side_effect=AssertionError("No paid planner during warm-up"))
+    service.retrieve = Mock(side_effect=RuntimeError("cold dependency"))
+    preparation = SearchPreparation(service)
+    preparation.close()
+    assert preparation.status == "ready"
+    service.retrieve.assert_called_once_with(SearchService.WARMUP_QUERY, None)
+    service.plan.assert_not_called()

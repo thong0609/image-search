@@ -2,7 +2,7 @@
 
 ```mermaid
 flowchart LR
-    Q[Câu hỏi] --> P[Planner: OpenAI]
+    Q[Câu hỏi] --> P[Planner: bộ luật]
     P --> C[Code suy ra bước và dependency]
     C --> S{Phạm vi nơi chứa}
     S -->|tên hoặc quan hệ| G[Neo4j]
@@ -16,7 +16,7 @@ flowchart LR
 
 | Thành phần | Code |
 |---|---|
-| Prompt, gọi API | `planner/router.py` |
+| Bộ luật lập kế hoạch | `planner/heuristic.py`, `search.py` |
 | Phân tích → kế hoạch | `planner/draft.py`, `planner/schemas.py` |
 | Thực thi kế hoạch, visual bridge | `retrieval/executor.py` |
 | Ghép danh sách | `retrieval/listing.py` |
@@ -31,34 +31,18 @@ Kết quả A/B và giới hạn ở [đánh giá](../evaluation/results.md).
 
 ## Planner
 
-Prompt `planner-draft-scope-v6`, GPT-5 mini. Model **không** trả loại câu, bước hoặc dependency; chỉ
-điền `QueryDraft`: nội dung ảnh đích, nơi chứa, và mỗi điều kiện thuộc ảnh (`image`) hay thuộc nơi chứa.
-`compile_plan` suy ra kế hoạch:
+Màn hình tìm ảnh và playground **không gọi LLM**; cả hai dùng `SearchService.plan`:
 
-- Nơi chứa chưa có tên, có mô tả riêng: `resolve_entity` rồi `retrieve_images` (multi-hop).
-- Nơi chứa có tên: trả ảnh trực tiếp; mô tả giữ ở `identity_text`, chỉ dùng khi graph không có tên đó.
-- Một quan hệ trực tiếp với anchor có tên là bộ lọc của bước trả ảnh; từ hai quan hệ trở lên cần
-  `resolve_entity`.
-- Ảnh đích chính là nơi đó thì mọi mô tả là điều kiện ảnh. "Bên trong X" là cảnh khác của X.
-- Cụm đứng trước nơi chứa trong câu không thể bổ nghĩa cho nơi đó.
-- Tên riêng giữ nguyên cả cụm. "Nơi chứa" chỉ là chi tiết của mô tả thì bị bỏ; câu hỏi về kho ảnh
-  ("có ảnh nào không") không phải mô tả.
+1. Bộ luật (`planner/heuristic.py`, `IMAGE_SEARCH_PLANNER_LOCAL_MODE=heuristic`) lập kế hoạch cho
+   câu có tên nơi trong catalog hoặc chỉ có mô tả thị giác.
+2. Không lập được kế hoạch: tìm cả câu; nếu `IMAGE_SEARCH_PAPER_FALLBACK=true`, nhánh paper chạy
+   song song và chỉ xếp lại danh sách theo nơi tìm được qua graph/địa danh.
+3. `IMAGE_SEARCH_RETRIEVAL_PLACE_EXPANSION` (mặc định 0) tìm thêm trong nơi suy từ manh mối;
+   `IMAGE_SEARCH_RETRIEVAL_RERANK_MODEL` (mặc định rỗng) bật cross-encoder xếp lại 20 ảnh đầu.
 
-`query_type`: single, multi-target, multi-hop hoặc unclear. Giới hạn 5 mục tiêu, 12 bước. Thiếu ngữ
-cảnh thiết yếu ("ảnh vừa rồi") thì hỏi lại. Plan sai được ghi lỗi kèm `raw_output`, không đổi thành
-route khác.
-
-### Cache kế hoạch
-
-Màn hình tìm ảnh giữ kế hoạch trong RAM (`planner/cache.py`, `IMAGE_SEARCH_PLANNER_CACHE_SIZE`, mặc định
-1.000, 0 là tắt; bỏ câu lâu không dùng trước). Khóa gồm câu hỏi, prompt, model và mức suy luận.
-
-- Gộp khác biệt về khoảng trắng, dấu câu cuối và dạng Unicode. Giữ dấu và chữ hoa/thường vì prompt dựa
-  vào chữ hoa để nhận tên riêng.
-- Chỉ lưu kế hoạch, không lưu ảnh; lỗi không được lưu. Câu trùng đang chạy dùng chung một lượt gọi.
-- Mất khi khởi động lại. Playground và lệnh đo không dùng cache. `/v1/search` trả `plan_cached`.
-
-Đo một câu single: lần đầu 15,8 giây; lặp lại 30 lượt p50/p90 200/239 ms, cùng kết quả.
+`/v1/search` vẫn trả `plan_cached` để giữ tương thích, luôn `false`. Planner online (prompt
+`planner-draft-scope-v6`, `planner/router.py`, `planner/open_graph.py`) chỉ còn cho lệnh CLI và
+script đánh giá; không có trong luồng phục vụ.
 
 ## Xác định nơi chứa
 

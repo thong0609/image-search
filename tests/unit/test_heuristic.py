@@ -1,9 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
-from image_search.planner.heuristic import HeuristicPlanner
+from image_search.planner.heuristic import HeuristicPlanner, whole_word
 from image_search.search import SearchService
 from image_search.timing import capture, span
 
@@ -236,3 +236,46 @@ def test_unknown_short_name_is_not_automatically_single(planner):
     assert planner.decide("Nguyễn Văn A").plan is None
     assert planner.decide("ảnh Hà Nội").plan is None
     assert planner.decide("ảnh không gian bên trong công trình").plan.query_type == "single"
+
+
+@pytest.mark.parametrize(
+    ("text", "part", "expected"),
+    [
+        ("cho a", "cho a", (0, 5)),
+        ("anh cho an dong q5", "cho an dong", (4, 15)),
+        ("cho an dongx cho an dong", "cho an dong", (13, 24)),
+        ("xcho an dong", "cho an dong", None),
+        ("ga_nha trang", "nha trang", None),
+    ],
+)
+def test_whole_word_matches_like_word_boundary_regex(text, part, expected):
+    assert whole_word(text, part) == expected
+
+
+def test_loaded_snapshot_skips_reload_until_active_config_changes(tmp_path):
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    service = SearchService(tmp_path)
+    config = {
+        "id": uuid4(),
+        "graph_config": {"open_hash": "g1"},
+        "vector_index": {"collection": "c1", "index_sha256": "i1", "metadata_sha256": "m1"},
+    }
+    library = MagicMock()
+    library.active_config.side_effect = lambda conn: config
+    library.check_index = Mock()
+    service.library = library
+    service.engine = SimpleNamespace(vector_store=SimpleNamespace(collection="c1"))
+    service.index = {"index_sha256": "i1", "search_metadata_sha256": "m1"}
+    service.encoder = object()
+    service.loaded_config_id = config["id"]
+    service.loaded_graph_config = {"open_hash": "g1"}
+    assert service.loaded_snapshot_current(True)
+    library.check_index.assert_called_once_with(config["vector_index"], service.index)
+    config = {**config, "id": uuid4()}
+    assert not service.loaded_snapshot_current(True)
+    service.encoder = None
+    service.loaded_config_id = config["id"]
+    assert not service.loaded_snapshot_current(True)
+    assert service.loaded_snapshot_current(False)

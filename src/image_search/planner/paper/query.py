@@ -1,5 +1,7 @@
 """Typed query IR and MATCH/WHERE/RETURN construction, refinement and validation."""
 
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
 from dataclasses import dataclass, field
 
 from image_search.graph.offline.semantic import identifier
@@ -47,6 +49,60 @@ def condition_sql(operator, field, parameter):
     raise ValueError("Unsupported comparison")
 
 
+NAME_OPERATORS = {"member", "prefix", "contains"}
+
+
+class NameIndex:
+    """In-memory name_keys of one generation: candidate node ids for name conditions.
+
+    A candidate set equals the nodes the Cypher name predicate would accept, so adding
+    `id IN $candidates` keeps results identical while Neo4j seeks the (generation, id)
+    index instead of reading every node of the generation.
+    """
+
+    def __init__(self, rows):
+        owners = defaultdict(set)
+        for row in rows:
+            for key in row["name_keys"] or []:
+                owners[key].add(row["id"])
+        self.owners = owners
+        self.keys = sorted(owners)
+
+    def _ids(self, keys):
+        return sorted({i for k in keys for i in self.owners[k]})
+
+    def candidates(self, operator, value):
+        if not isinstance(value, str):
+            return None
+        if operator == "member":
+            return self._ids([value] if value in self.owners else [])
+        if operator == "prefix":
+            start = value + " "
+            keys = self.keys[
+                bisect_left(self.keys, start) : bisect_right(self.keys, start + "\uffff")
+            ]
+            return self._ids(([value] if value in self.owners else []) + keys)
+        if operator == "contains":
+            needle = " " + value + " "
+            return self._ids([k for k in self.keys if needle in " " + k + " "])
+        return None
+
+
+def candidate_clause(names, condition, field_owner, params):
+    if (
+        names is None
+        or condition.property != "name_keys"
+        or condition.operator not in NAME_OPERATORS
+    ):
+        return None
+    ids = names.candidates(condition.operator, condition.value)
+    if ids is None:
+        return None
+    parameter = f"c{len([k for k in params if k.startswith('c')])}"
+    params[parameter] = ids
+    return f"{field_owner}.id IN ${parameter}"
+
+
 @dataclass
 class Query:
     nodes: dict[str, Node]
@@ -57,7 +113,7 @@ class Query:
     descending: bool | None = None
     order: tuple[str, str] | None = None
 
-    def compile(self, schema, generation, required_mentions):
+    def compile(self, schema, generation, required_mentions, names=None):
         if self.intent not in {"list", "count", "boolean", "sum", "avg", "min", "max"}:
             raise ValueError("Unknown question classification")
         covered = set().union(*(n.mentions for n in self.nodes.values()))
@@ -108,6 +164,9 @@ class Query:
                 params[parameter] = condition.value
                 field = prop(condition.node, condition.property)
                 conditions[repr(condition)] = condition_sql(condition.operator, field, parameter)
+                candidate = candidate_clause(names, condition, variables[condition.node], params)
+                if candidate:
+                    clauses[condition.node].insert(0, candidate)
                 clauses[condition.node].append(conditions[repr(condition)])
         # §5.2.9: one MATCH-WHERE segment per triple, plus one per constrained lone node.
         segments = []
@@ -178,7 +237,7 @@ class Query:
         }
         return refined
 
-    def scope_queries(self, schema, generation):
+    def scope_queries(self, schema, generation, names=None):
         """Record-level relaxation: one query per constrained node, returning its scopes.
 
         Instances are duplicated per record, so an exact edge may be missing even though
@@ -197,6 +256,9 @@ class Query:
                     raise ValueError("Property does not belong to node")
                 params[f"v{i}"] = condition.value
                 field = "n." + identifier(condition.property)
+                candidate = candidate_clause(names, condition, "n", params)
+                if candidate:
+                    where.insert(0, candidate)
                 where.append(condition_sql(condition.operator, field, f"v{i}"))
             queries.append(
                 (

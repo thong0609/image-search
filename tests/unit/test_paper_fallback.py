@@ -5,7 +5,7 @@ from unittest.mock import MagicMock, Mock
 import pytest
 
 from image_search.planner.paper.resources import Resources
-from image_search.planner.paper.service import boost, combine
+from image_search.planner.paper.service import PaperFallback, boost, combine
 from image_search.search import SearchService
 
 
@@ -72,6 +72,7 @@ def service_without_models(tmp_path, monkeypatch, scopes):
         settings=SimpleNamespace(timeout=1),
         scopes=Mock(return_value=scopes),
         rerank=Mock(side_effect=lambda result, tiers: result["groups"][0]["results"].reverse()),
+        mark_strong=Mock(),
     )
     service.paper_fallback = Mock(return_value=fallback)
     service.paper_pool = ThreadPoolExecutor(1)
@@ -89,6 +90,30 @@ def test_fallback_reranks_only_when_no_plan(tmp_path, monkeypatch):
     service.paper_fallback.reset_mock()
     service.retrieve("ảnh", object())
     service.paper_fallback.assert_not_called()
+
+
+def test_mark_strong_tags_only_images_of_the_graph_scope():
+    holder = SimpleNamespace(graph=graph_with({"s1": {"b"}}))
+    result = {"groups": [{"results": [{"image_id": "a", "match": "related"}, {"image_id": "b"}]}]}
+    PaperFallback.mark_strong(holder, result, {"s1"})
+    assert result["groups"][0]["results"] == [
+        {"image_id": "a", "match": "related"},
+        {"image_id": "b", "match": "strong"},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("graph_scopes", "tiers", "marked"),
+    [({"s1"}, [{"s1"}], True), (set(), [{"s1"}], False), ({"s9"}, [set(), {"s1"}], False)],
+)
+def test_only_graph_evidence_makes_paper_scope_strong(
+    tmp_path, monkeypatch, graph_scopes, tiers, marked
+):
+    service, fallback = service_without_models(
+        tmp_path, monkeypatch, (tiers, {"mode": "x"}, None, graph_scopes, set())
+    )
+    service.retrieve("ảnh", None)
+    assert fallback.mark_strong.called is marked
 
 
 def test_failed_fallback_keeps_whole_query_order(tmp_path, monkeypatch):
@@ -153,3 +178,69 @@ def test_identical_step_and_fallback_texts_are_encoded_once():
     encoder.encode_texts.assert_called_once_with(["chợ"])
     vectors = engine.execute.call_args[0][2]
     assert np.array_equal(vectors["s1"], np.eye(1, 4, dtype=np.float32)[0])
+
+
+def test_name_index_candidates_match_the_cypher_name_predicates():
+    from image_search.planner.paper.query import Condition, NameIndex, Query, candidate_clause
+
+    rows = [
+        {"id": "a", "name_keys": ["cong", "cong chao"]},
+        {"id": "b", "name_keys": ["cong vien a1"]},
+        {"id": "c", "name_keys": ["congo"]},
+        {"id": "d", "name_keys": None},
+    ]
+    names = NameIndex(rows)
+
+    def cypher_like(operator, value):
+        keep = []
+        for row in rows:
+            keys = row["name_keys"] or []
+            if operator == "member":
+                ok = value in keys
+            elif operator == "prefix":
+                ok = any(k == value or k.startswith(value + " ") for k in keys)
+            else:
+                ok = any((" " + value + " ") in (" " + k + " ") for k in keys)
+            if ok:
+                keep.append(row["id"])
+        return keep
+
+    for operator in ("member", "prefix", "contains"):
+        for value in ("cong", "cong vien", "a1", "vien", "x"):
+            assert names.candidates(operator, value) == cypher_like(operator, value)
+    params = {}
+    clause = candidate_clause(names, Condition("x", "name_keys", "prefix", "cong"), "n0", params)
+    assert clause == "n0.id IN $c0" and params == {"c0": ["a", "b"]}
+    assert candidate_clause(names, Condition("x", "name", "=", "cong"), "n0", {}) is None
+    assert candidate_clause(None, Condition("x", "name_keys", "prefix", "cong"), "n0", {}) is None
+    assert Query is not None
+
+
+def test_scope_index_matches_the_three_graph_queries():
+    from image_search.planner.paper.service import ScopeIndex, scope_images
+
+    entities = {"e1": ["s1", "s2"], "e2": ["s2"], "e3": ["s3"], "e4": None}
+    depicts = [("i1", "e1"), ("i2", "e2"), ("i3", "e3"), ("i4", "e4")]
+
+    class Graph:
+        dataset, snapshot = "d", "m"
+
+        def read(self, query, **params):
+            if "DEPICTS" in query:
+                return [{"image_id": i, "entity_id": e} for i, e in depicts]
+            return [{"entity_id": e, "source_ids": s} for e, s in entities.items()]
+
+        def canonical_ids(self, ids):
+            return {e for e, s in entities.items() if set(s or []) & set(ids)}
+
+        def source_ids(self, ids):
+            return {x for e in ids for x in entities[e] or []}
+
+        def images_for(self, ids):
+            hit = {e for e, s in entities.items() if set(s or []) & set(ids)}
+            return {i for i, e in depicts if e in hit}
+
+    graph = Graph()
+    index = ScopeIndex(graph)
+    for scope in ({"s1"}, {"s2"}, {"s3"}, {"s1", "s3"}, {"x"}, set()):
+        assert index(scope) == scope_images(graph, scope)

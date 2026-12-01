@@ -201,27 +201,46 @@ function Results({ query, onSearch }: ResultsProps) {
             <EmptyState icon={ImageOff} title="Không có ảnh phù hợp." />
           ) : (
             <div className="space-y-10">
-              {groups.map((group) => (
-                <section key={group.id} aria-label={group.label}>
-                  {groups.length > 1 && (
-                    <h2 className="mb-3 font-display text-xl font-semibold">
-                      {group.label}
-                    </h2>
-                  )}
-                  {group.approximate && (
-                    <p className="mb-3 text-sm text-muted-foreground">
-                      Chưa xác định được đúng nơi bạn tìm, đây là các ảnh gần
-                      nhất.
-                    </p>
-                  )}
-                  <ImageGrid
-                    group={group.id}
-                    items={group.items}
-                    selected={selected}
-                    onSelect={selectImage}
-                  />
-                </section>
-              ))}
+              {groups.map((group) => {
+                const strong = group.items.filter((i) => i.match === "strong");
+                const related = group.items.filter((i) => i.match !== "strong");
+                return (
+                  <section key={group.id} aria-label={group.label}>
+                    {groups.length > 1 && (
+                      <h2 className="mb-3 font-display text-xl font-semibold">
+                        {group.label}
+                      </h2>
+                    )}
+                    {strong.length > 0 && (
+                      <ImageGrid
+                        group={group.id}
+                        items={strong}
+                        selected={selected}
+                        onSelect={selectImage}
+                      />
+                    )}
+                    {related.length > 0 && (
+                      <>
+                        <p
+                          className={`mb-3 text-sm text-muted-foreground ${strong.length > 0 ? "mt-8 border-t border-input pt-4" : ""}`}
+                        >
+                          {strong.length > 0
+                            ? "Ảnh gần giống"
+                            : group.approximate
+                              ? "Chưa xác định được đúng nơi bạn tìm, đây là các ảnh gần nhất."
+                              : "Không có ảnh khớp chính xác, đây là các ảnh gần nhất."}
+                        </p>
+                        <ImageGrid
+                          group={group.id}
+                          items={related}
+                          selected={selected}
+                          onSelect={selectImage}
+                        />
+                      </>
+                    )}
+                  </section>
+                );
+              })}
             </div>
           )}
           {items.length > 0 && (

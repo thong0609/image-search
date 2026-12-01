@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 from qdrant_client import QdrantClient, models
+from qdrant_client.http.exceptions import ResponseHandlingException
 
 from image_search.adapters.qdrant.metadata import read_payloads, sync_metadata
 from image_search.adapters.qdrant.vectors import (
@@ -79,6 +80,26 @@ def test_sync_keeps_vectors_and_every_source_record(snapshot):
         np.testing.assert_allclose(store.vector_for(iid), vector)
     repeated = sync_metadata(store, index, Catalog(rows, index["image_ids"]), images, "records-v1")
     assert repeated["search_metadata_sha256"] == index["search_metadata_sha256"]
+
+
+def test_vectors_for_reads_batches_and_retries_dropped_connection(snapshot, monkeypatch):
+    store, index, _, _, vectors = snapshot
+    monkeypatch.setattr("image_search.adapters.qdrant.vectors.time.sleep", lambda _: None)
+    real, calls = store.client.retrieve, []
+
+    def flaky(*args, **kwargs):
+        calls.append(len(args[1]))
+        if len(calls) == 1:
+            raise ResponseHandlingException(Exception("Server disconnected"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(store.client, "retrieve", flaky)
+    found = store.vectors_for(index["image_ids"], batch_size=2)
+    assert calls == [2, 2, 1]
+    for iid, vector in zip(index["image_ids"], vectors, strict=True):
+        np.testing.assert_allclose(found[iid], vector)
+    with pytest.raises(ValueError, match="Thiếu vector"):
+        store.vectors_for(["missing"])
 
 
 def test_entity_filter_applies_before_vector_top_k(snapshot):

@@ -10,13 +10,17 @@ from threading import Lock
 
 from PIL import Image, ImageOps
 
-from image_search.planner.cache import PlanCache, normalize_query
+from image_search.config import current_settings
 from image_search.planner.heuristic import Decision, HeuristicPlanner
-from image_search.planner.schemas import QueryPlan
 from image_search.planner.settings import PlannerSettings
 from image_search.timing import profile_result, span, timed
 
 THUMBNAIL_SIZE = (640, 480)
+
+
+def display_order(rows):
+    """Ảnh khớp lên trước, giữ thứ hạng trong từng tầng; giao diện chèn vạch ngăn."""
+    return sorted(rows, key=lambda r: r.get("match") != "strong")
 
 
 class SearchService:
@@ -34,9 +38,10 @@ class SearchService:
         self.background_preparation = False
         self.refresh_requested = None
         self.local_planner = HeuristicPlanner()
-        self.plans = PlanCache(PlannerSettings().cache_size)
         self.paper = None
         self.paper_pool = None
+        self.reranker = None
+        self.reranker_model = None
 
     def load(self, needs_encoder=True, *, refresh=False):
         from image_search.embedding.settings import EmbeddingSettings
@@ -44,6 +49,8 @@ class SearchService:
         from image_search.retrieval.runtime import load_engine
         from image_search.retrieval.settings import RetrievalSettings
 
+        if self.loaded_snapshot_current(needs_encoder):
+            return
         embedding = EmbeddingSettings()
         retrieval = RetrievalSettings()
         graph_settings = None
@@ -115,6 +122,26 @@ class SearchService:
         if needs_encoder and self.encoder is None:
             self.encoder = Siglip2Embedding(embedding, collection=retrieval.qdrant_collection)
 
+    def loaded_snapshot_current(self, needs_encoder):
+        """One catalog query when the active snapshot is already loaded (hot request path)."""
+        if (
+            self.library is None
+            or self.engine is None
+            or self.index is None
+            or (needs_encoder and self.encoder is None)
+        ):
+            return False
+        with self.library.engine.connect() as conn:
+            active = self.library.active_config(conn)
+        if (
+            active["id"] != self.loaded_config_id
+            or active["graph_config"] != self.loaded_graph_config
+            or active["vector_index"].get("collection") != self.engine.vector_store.collection
+        ):
+            return False
+        self.library.check_index(active["vector_index"], self.index)
+        return True
+
     def snapshot_changed(self):
         if self.library is None or self.loaded_config_id is None:
             return False
@@ -127,76 +154,61 @@ class SearchService:
             self.load(refresh=True)
             vectors, _ = self.encoder.encode_texts(["ảnh"])
             self.engine.search("ảnh", vectors[0], "hybrid", 1)
-            self.paper_fallback()  # loads snapshot, gazetteer and parser when enabled
+            paper = self.paper_fallback()  # loads snapshot, gazetteer and parser when enabled
+            if paper is not None:
+                paper.warm()
+            self.load_reranker()
+
+    WARMUP_QUERY = "ảnh khu chợ có cổng màu đỏ"
+
+    def warm_requests(self):
+        """One request-shaped run (rule planner, visible-image filter, paper, rerank); no LLM."""
+        try:
+            self.local_plan(self.WARMUP_QUERY)
+            self.retrieve(self.WARMUP_QUERY, None)
+        except Exception as error:  # noqa: BLE001 - warm-up must never block readiness
+            logging.getLogger(__name__).warning("Request warm-up failed: %s", type(error).__name__)
 
     def local_plan(self, text):
-        if PlannerSettings().local_mode == "off":
+        with span("planner_settings_ms"):
+            disabled = current_settings(PlannerSettings).local_mode == "off"
+        if disabled:
             return Decision(None, "disabled")
         # Refresh active snapshot before using its names. No per-query graph name lookup.
         with self.lock:
-            self.load(False)
-            return self.local_planner.decide(text)
+            with span("planner_load_ms"):
+                self.load(False)
+            with span("planner_rules_ms"):
+                return self.local_planner.decide(text)
 
     @timed("planner_ms")
     def plan(self, text, diagnostics=None):
-        """(Kế hoạch hoặc None nếu planner không dùng được, có lấy từ cache không)."""
-        from image_search.planner.router import PROMPT, make_client, route_query
+        """(Kế hoạch của bộ luật hoặc None, False). Không gọi LLM.
 
-        settings = PlannerSettings()
-        with self.lock:
+        Câu bộ luật không lập được kế hoạch trả None: retrieve() tìm cả câu, kèm nhánh paper
+        khi bật. Phần tử thứ hai giữ cho API cũ (plan_cached), luôn False.
+        """
+        with self.lock, span("planner_load_ms"):
             self.load(False)
             open_graph = (
-                self.engine.graph_store
-                if self.engine is not None
+                self.engine is not None
                 and getattr(self.engine.graph_store, "open_graph_enabled", False) is True
-                else None
             )
         decision = self.local_plan(text)
         if diagnostics is not None:
             diagnostics.update(decision.metadata())
+        # Bước graph kiểu cũ không chạy trên graph quan hệ mở: tìm cả câu thay vì gọi model.
         if decision.plan is not None and not (
             open_graph and any(s.action == "resolve_entity" or s.graph for s in decision.plan.steps)
         ):
             return decision.plan, False
-        if decision.plan is None and self.paper_enabled():
-            # Structured fallback replaces the online planner: no LLM wait (P90 budget).
-            return None, False
-
-        def create():
-            with make_client(settings) as client:
-                if open_graph is not None:
-                    from image_search.planner.open_graph import route_open
-
-                    return route_open(text, open_graph, settings, client, diagnostics)
-                result = route_query(text, settings, client)
-            if result["status"] != "ok":
-                logging.getLogger(__name__).warning("Planner error: %s", result["error_code"])
-                return None
-            return QueryPlan.model_validate(result["plan"])
-
-        # Đổi prompt/model/mức suy luận thì kế hoạch cũ không được dùng lại.
-        from image_search.planner.open_graph import PROMPT as OPEN_PROMPT
-
-        key = (
-            normalize_query(text),
-            OPEN_PROMPT if open_graph else PROMPT,
-            settings.model,
-            settings.reasoning_effort,
-            open_graph.graph_hash if open_graph else None,
-        )
-        try:
-            return self.plans.get_or_create(key, create)
-        except ValueError as error:
-            logging.getLogger(__name__).warning("Planner unavailable: %s", type(error).__name__)
-            if open_graph is not None:
-                raise
-            return None, False
+        return None, False
 
     @staticmethod
     def paper_enabled():
         from image_search.planner.paper.service import PaperSettings
 
-        return PaperSettings().fallback
+        return current_settings(PaperSettings).fallback
 
     def paper_fallback(self):
         """Paper planner for the active open-graph generation; None when unavailable."""
@@ -239,7 +251,24 @@ class SearchService:
             result["timing_ms"].update(queue=wait_ms, preparation=prepare_ms)
         if pending is not None:
             self.apply_paper(fallback, pending, result)
+        if self.reranker is not None and engine.settings.rerank_model:
+            from image_search.retrieval.rerank import rerank_groups
+
+            started = time.perf_counter()
+            rerank_groups(self.reranker, engine.catalog, result, text, engine.settings.rerank_top)
+            result["timing_ms"]["rerank"] = (time.perf_counter() - started) * 1000
         return result
+
+    def load_reranker(self):
+        """Cross-encoder when configured; loaded once and reused across snapshots."""
+        settings = self.engine.settings
+        if not settings.rerank_model:
+            self.reranker = None
+        elif self.reranker is None or self.reranker_model != settings.rerank_model:
+            from image_search.retrieval.rerank import CrossEncoderReranker
+
+            self.reranker = CrossEncoderReranker(settings.rerank_model, settings.rerank_threads)
+            self.reranker_model = settings.rerank_model
 
     @staticmethod
     def apply_paper(fallback, pending, result):
@@ -247,11 +276,18 @@ class SearchService:
 
         waited = time.perf_counter()
         try:
-            tiers, details, *_ = pending.result(timeout=fallback.settings.timeout)
+            tiers, details, _, graph_scopes, _ = pending.result(timeout=fallback.settings.timeout)
         except FutureTimeout:
-            tiers, details = [], {"mode": "timeout"}
+            tiers, details, graph_scopes = [], {"mode": "timeout"}, set()
+        timing = result["timing_ms"]
+        timing["paper_pending"] = (time.perf_counter() - waited) * 1000
+        for name, value in details.get("timing_ms", {}).items():
+            timing[f"paper_{name}"] = value
         if any(tiers):
             fallback.rerank(result, tiers)
+        if graph_scopes and tiers[0]:
+            # Tầng đầu có bằng chứng graph (giao với địa danh nếu có).
+            fallback.mark_strong(result, tiers[0])
         result["paper_fallback"] = details
         result["timing_ms"]["paper_wait"] = (time.perf_counter() - waited) * 1000
 
@@ -302,12 +338,13 @@ class SearchService:
         for group in result["groups"]:
             scope = set(group.get("entity_scope") or [])
             items = []
-            for row in group["results"]:
+            for row in display_order(group["results"]):
                 record = self.records_for(row["image_id"], scope)[0]
                 items.append(
                     {
                         "id": row["image_id"],
                         "record_id": record.get("record_id"),
+                        "match": row.get("match", "related"),
                         "title": record["entity_name"],
                         "caption": record.get("mo_ta") or "",
                         "width": record.get("actual_width"),

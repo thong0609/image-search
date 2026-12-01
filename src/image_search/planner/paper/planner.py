@@ -564,7 +564,10 @@ class PaperPlanner:
         trace["stages"]["coverage"] = {"mentions": len(mentions), "kept": len(component)}
         try:
             # §5.2.11 against the kept component; dropped mentions are listed in the trace.
-            cypher, params = query.compile(self.schema, self.resources.generation, component)
+            names = getattr(self.resources, "name_index", None)
+            cypher, params = query.compile(
+                self.schema, self.resources.generation, component, names=names
+            )
         except ValueError as error:
             trace["errors"].append(str(error))
             return None, trace
@@ -573,7 +576,11 @@ class PaperPlanner:
             "parameters": params,
             **query.refinement,
         }
-        trace["stages"]["relaxed"] = query.scope_queries(self.schema, self.resources.generation)
+        trace["stages"]["relaxed"] = query.scope_queries(
+            self.schema,
+            self.resources.generation,
+            names=getattr(self.resources, "name_index", None),
+        )
         trace["stages"]["query_validation"] = "valid"
         trace["mode"] = "compiled" if len(component) == len(mentions) else "partial"
         return (cypher, params), trace
