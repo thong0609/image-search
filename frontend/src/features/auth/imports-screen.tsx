@@ -158,7 +158,7 @@ function Imports() {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [collection, setCollection] = useState("");
   const [graph, setGraph] = useState(true);
-  const [graphMode, setGraphMode] = useState<GraphMode>("hybrid");
+  const [graphMode, setGraphMode] = useState<GraphMode>("rules");
   const [workers, setWorkers] = useState(16);
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState("failed");
@@ -363,14 +363,14 @@ function Imports() {
                       setKey(crypto.randomUUID());
                     }}
                   >
-                    <option value="hybrid">Lai: luật + LLM bổ sung</option>
                     <option value="rules">Chỉ theo luật (không gọi LLM)</option>
+                    <option value="hybrid">Lai: luật + LLM bổ sung</option>
                   </Select>
                 </Field>
               )}
               <p className="text-xs text-muted-foreground">
                 {graph && graphMode === "hybrid"
-                  ? "Chế độ lai có gọi API tính phí."
+                  ? "Chế độ lai gọi OpenAI API tính phí, cần OPENAI_API_KEY."
                   : "Không gọi API tính phí."}
               </p>
               <details className="text-sm">
@@ -577,12 +577,15 @@ function Imports() {
             </button>
             {audit && (
               <div className="space-y-3 border-t border-input/70 p-5">
-                <p className="text-sm">
-                  {number(report.metrics.requests || 0)} request,{" "}
-                  {number(report.metrics.api_errors || 0)} lỗi API (có retry),{" "}
-                  {number(report.metrics.input_tokens || 0)} token input,{" "}
-                  {number(report.metrics.output_tokens || 0)} token output
-                </p>
+                {(report.metrics.requests || 0) > 0 && (
+                  <p className="text-sm">
+                    LLM (chế độ lai): {number(report.metrics.requests || 0)}{" "}
+                    request, {number(report.metrics.api_errors || 0)} lỗi API
+                    (có retry), {number(report.metrics.input_tokens || 0)} token
+                    input, {number(report.metrics.output_tokens || 0)} token
+                    output
+                  </p>
+                )}
                 <p className="text-sm">
                   Registry: {number(report.registry_embedding?.completed || 0)}{" "}
                   / {number(report.registry_embedding?.total || 0)} mục đã

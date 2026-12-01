@@ -26,12 +26,13 @@ const steps = [
   },
   {
     title: "Trích xuất triples",
-    description: "LLM đọc metadata và trả entity cùng các quan hệ.",
+    description:
+      "Luật tiếng Việt (Stanza) đọc mô tả và trả entity cùng các quan hệ; chế độ lai thêm LLM bổ sung.",
   },
   {
     title: "Chuẩn hóa graph",
     description:
-      "Tra ID/tên/alias trong kho chung; mục chưa khớp mới tìm ứng viên để LLM đối chiếu.",
+      "Tra ID/tên/alias trong kho chung. Chế độ luật chỉ nhận mục khớp chính xác; chế độ lai cho LLM đối chiếu mục chưa khớp.",
   },
   {
     title: "Công bố",
@@ -73,7 +74,7 @@ export function OfflineFlowIntro() {
     <Card>
       <CardHeader
         title="Một lượt nhập đi qua những bước nào?"
-        description="Batch ảnh sẵn sàng sẽ chuyển ngay sang LLM. Ảnh chỉ xuất hiện trong tìm kiếm sau bước Công bố."
+        description="Batch ảnh sẵn sàng sẽ chuyển ngay sang trích xuất graph. Ảnh chỉ xuất hiện trong tìm kiếm sau bước Công bố."
       />
       <ol className="grid gap-5 p-5 md:grid-cols-5">
         {steps.map((step, i) => (
@@ -404,14 +405,18 @@ export function OfflineFlow({ report: r }: { report: Batch }) {
               cộng các hàng. Lỗi đã gặp giữ lịch sử qua các lần tiếp tục; bản
               ghi đang thử lại vẫn có thể còn lỗi trước đó.
             </p>
-            <p>
-              Tổng thời gian request LLM: trích xuất{" "}
-              {n(Math.round(r.pipeline.extraction?.request_seconds || 0))} s;
-              chuẩn hóa{" "}
-              {n(Math.round(r.pipeline.normalization?.request_seconds || 0))} s.
-              Các request chạy song song nên đây không phải thời gian chờ của cả
-              lượt nhập.
-            </p>
+            {(r.pipeline.extraction?.request_seconds || 0) +
+              (r.pipeline.normalization?.request_seconds || 0) >
+              0 && (
+              <p>
+                Tổng thời gian request LLM (chế độ lai): trích xuất{" "}
+                {n(Math.round(r.pipeline.extraction?.request_seconds || 0))} s;
+                chuẩn hóa{" "}
+                {n(Math.round(r.pipeline.normalization?.request_seconds || 0))}{" "}
+                s. Các request chạy song song nên đây không phải thời gian chờ
+                của cả lượt nhập.
+              </p>
+            )}
           </div>
         </section>
       )}
