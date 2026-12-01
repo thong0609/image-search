@@ -2,6 +2,7 @@
 
 import time
 
+from image_search.adapters.qdrant.metadata import name_key
 from image_search.planner.schemas import QueryPlan
 from image_search.retrieval.executor import direct_steps
 from image_search.retrieval.keyword import keyword_coverage
@@ -29,6 +30,72 @@ def interleave(first, second):
                 seen.add(source[n]["image_id"])
                 rows.append(source[n])
     return rows
+
+
+def round_robin(lists):
+    """Xen kẽ nhiều danh sách theo thứ tự, giữ hạng 1 của danh sách đầu, bỏ ảnh trùng."""
+    rows, seen = [], set()
+    for n in range(max((len(x) for x in lists), default=0)):
+        for source in lists:
+            if n < len(source) and source[n]["image_id"] not in seen:
+                seen.add(source[n]["image_id"])
+                rows.append(source[n])
+    return rows
+
+
+def leading_places(engine, rows, limit):
+    """(entity nguồn, tên) của các ảnh đầu danh sách, theo thứ tự xuất hiện."""
+    places = {}
+    for row in rows:
+        for record in engine.catalog.records.get(row["image_id"], []):
+            places.setdefault(record["entity_id"], record["entity_name"])
+            if len(places) == limit:
+                return list(places.items())
+    return list(places.items())
+
+
+def named_in(query, name):
+    """Tỷ lệ từ của tên nơi (bỏ phần trong ngoặc) xuất hiện trong câu hỏi."""
+    words = name_key(name.split("(")[0]).split()
+    asked = set(name_key(query).split())
+    return sum(w in asked for w in words) / len(words) if words else 0.0
+
+
+def expand_places(engine, whole, query, vector, method, size):
+    places = leading_places(engine, whole, engine.settings.place_expansion)
+    # Câu đã gọi tên nơi thì tìm cả câu đã đúng nơi; mở rộng chỉ dành cho nơi suy từ manh mối.
+    if places and named_in(query, places[0][1]) >= (engine.settings.place_named_coverage):
+        return whole
+    # Nơi đã chiếm nhiều chỗ trong top 10 thì danh sách đã phủ nơi đó; chèn thêm chỉ đẩy ảnh khác.
+    if (
+        places
+        and sum(
+            any(
+                # Nơi có thể có nhiều entity trùng tên: so theo tên, không theo id.
+                named_in(r["entity_name"], places[0][1]) >= engine.settings.place_named_coverage
+                for r in engine.catalog.records.get(row["image_id"], [])
+            )
+            for row in whole[:10]
+        )
+        >= engine.settings.place_covered
+    ):
+        return whole
+    scoped = [
+        [
+            {**row, "source": "query"}
+            for row in engine.search(
+                query, vector, "keyword" if vector is None else method, size, entity_ids={place}
+            )
+        ]
+        for place, _ in places
+    ]
+    keep = engine.settings.place_keep
+    head = whole[:keep]
+    seen = {row["image_id"] for row in head}
+    tail = [
+        [row for row in rows if row["image_id"] not in seen] for rows in (whole[keep:], *scoped)
+    ]
+    return head + round_robin(tail)
 
 
 def append(first, second):
@@ -124,6 +191,8 @@ def search_list(engine, encoder, text, plan, method="hybrid"):
             query, vector, "keyword" if vector is None else method, engine.settings.top_k
         )
         whole = [{**row, "source": "query"} for row in whole]
+        if plan is None and engine.settings.place_expansion:
+            whole = expand_places(engine, whole, query, vector, method, size)
         group = groups.get(target) or {
             "target_id": target,
             "step_id": None,

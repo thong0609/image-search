@@ -115,6 +115,7 @@ def listing_engine(strict):
     engine = Mock()
     engine.settings.list_size, engine.settings.top_k = 20, 100
     engine.settings.keyword_match_coverage = 0.75
+    engine.settings.place_expansion = 0
     engine.keyword = prepare_bm25([{"image_id": "image2", "text": "Cửa hàng C"}], 1.2, 0.75)
     engine.execute.return_value = strict
     engine.search.return_value = [{"image_id": "image2", "score": 0.1}]

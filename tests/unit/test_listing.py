@@ -50,7 +50,9 @@ def group(ids, target="t1", status="candidates", check="trusted_metadata_scope")
 
 def engine(groups, whole, trace=(), metadata=None):
     result = Mock()
-    result.settings = SimpleNamespace(list_size=20, top_k=100, keyword_match_coverage=0.75)
+    result.settings = SimpleNamespace(
+        list_size=20, top_k=100, keyword_match_coverage=0.75, place_expansion=0
+    )
     docs = [{"image_id": i, "text": t} for i, t in (metadata or {"z": "khác"}).items()]
     result.keyword = prepare_bm25(docs, 1.2, 0.75)
     result.execute.return_value = {"status": "x", "groups": groups, "trace": list(trace)}
@@ -158,3 +160,52 @@ def test_long_query_uses_keyword_fallback_but_long_step_is_rejected():
     encoder.encode_texts.return_value = (np.eye(2), [{"truncated": True}, {"truncated": False}])
     with pytest.raises(ValueError, match="cắt token"):
         search_list(item, encoder, "câu", plan([step("s1")]), "hybrid")
+
+
+def place_engine(records, scoped, **settings):
+    values = {"place_expansion": 1, "place_named_coverage": 0.75, "place_keep": 0}
+    values["place_covered"] = 3
+    values.update(settings)
+    search = Mock(
+        side_effect=lambda text, vector, method, limit, entity_ids: scoped[next(iter(entity_ids))]
+    )
+    return SimpleNamespace(
+        catalog=SimpleNamespace(records=records),
+        settings=SimpleNamespace(**values),
+        search=search,
+    )
+
+
+def test_place_expansion_adds_images_of_the_unnamed_leading_place():
+    from image_search.retrieval.listing import expand_places
+
+    records = {
+        "clue": [{"entity_id": "p", "entity_name": "Cảng VIP Green Port (Hải Phòng)"}],
+        "x": [{"entity_id": "q", "entity_name": "Cảng khác"}],
+        "y": [{"entity_id": "q", "entity_name": "Cảng khác"}],
+    }
+    engine = place_engine(records, {"p": rows("clue", "target")})
+    whole = rows("clue", "x", "y")
+    result = expand_places(
+        engine, whole, "ảnh lễ khánh thành của cảng có container", None, "hybrid", 20
+    )
+    assert [r["image_id"] for r in result] == ["clue", "x", "target", "y"]
+
+
+def test_place_expansion_skips_named_or_already_covered_places():
+    from image_search.retrieval.listing import expand_places, named_in
+
+    assert named_in("ảnh chợ đêm Phan Rang", "Chợ đêm Phan Rang (Ninh Thuận)") == 1
+    records = {i: [{"entity_id": "p", "entity_name": "Chợ đêm Phan Rang"}] for i in "abc"}
+    engine = place_engine(records, {"p": rows("z")})
+    whole = rows("a", "b", "c")
+    assert expand_places(engine, whole, "ảnh chợ đêm Phan Rang", None, "hybrid", 20) == whole
+    assert expand_places(engine, whole, "ảnh khu chợ có đèn lồng", None, "hybrid", 20) == whole
+    engine.search.assert_not_called()
+
+
+def test_round_robin_keeps_first_rank_and_drops_duplicates():
+    from image_search.retrieval.listing import round_robin
+
+    merged = round_robin([rows("a", "b"), rows("a", "c", "d"), rows("e")])
+    assert [r["image_id"] for r in merged] == ["a", "e", "b", "c", "d"]

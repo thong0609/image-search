@@ -25,3 +25,12 @@ class RetrievalSettings(BaseSettings):
     bridge_images: int = Field(default=3, ge=1, le=10)
     # Nơi graph xác nhận thắng nơi chưa rõ vị trí nếu kém điểm đầu không quá tỷ lệ này.
     bridge_margin: float = Field(default=0.1, ge=0, le=1)
+    # Câu không có kế hoạch: tìm thêm trong N nơi của các ảnh đầu (ảnh đích thường cùng nơi
+    # với ảnh chứa manh mối). 0 là tắt.
+    place_expansion: int = Field(default=0, ge=0, le=5)
+    # Bỏ mở rộng khi câu đã gọi tên nơi đứng đầu: tỷ lệ từ của tên (trước ngoặc) có trong câu.
+    place_named_coverage: float = Field(default=0.75, gt=0, le=1)
+    # Số ảnh đầu của tìm cả câu giữ nguyên vị trí trước khi xen ảnh trong nơi.
+    place_keep: int = Field(default=0, ge=0, le=100)
+    # Bỏ mở rộng khi nơi đứng đầu đã có từ chừng này ảnh trong top 10 (đã được phủ).
+    place_covered: int = Field(default=3, ge=1, le=10)
