@@ -65,7 +65,7 @@ class Decision:
 
     def metadata(self):
         return {
-            "route": "heuristic" if self.plan else "llm",
+            "route": "heuristic" if self.plan else "whole_query",
             "reason": self.reason,
             "version": self.version,
         }

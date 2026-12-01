@@ -67,7 +67,7 @@ async def submit(
     group_id: Annotated[UUID | None, Form()] = None,
     graph_enabled: Annotated[bool, Form()] = False,
     graph_workers: Annotated[int, Form(ge=1, le=32)] = 16,
-    graph_mode: Annotated[Literal["rules", "hybrid"], Form()] = "hybrid",
+    graph_mode: Annotated[Literal["rules", "hybrid"], Form()] = "rules",
 ):
     if graph_enabled:
         check_graph_mode(graph_mode)
