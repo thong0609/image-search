@@ -32,7 +32,7 @@ def score_query(query, answer, results):
     if not answer["targets"]:
         raise ValueError(f"{query['query_id']}: thiếu mục tiêu")
     for k in [1, 5, 10]:
-        recalls, ndcgs, hits, complete = [], [], [], []
+        recalls, capped, ndcgs, hits, complete = [], [], [], [], []
         for target in answer["targets"]:
             truth = set(target["image_ids"])
             if not truth or not 1 <= target["required"] <= len(truth):
@@ -42,10 +42,13 @@ def score_query(query, answer, results):
             dcg = sum(1 / math.log2(i + 2) for i, found in enumerate(relevant) if found)
             ideal = sum(1 / math.log2(i + 2) for i in range(min(k, len(truth))))
             recalls.append(count / len(truth))
+            # Trần k: mục tiêu có hơn k ảnh đúng vẫn đạt 1 khi top k toàn ảnh đúng.
+            capped.append(count / min(k, len(truth)))
             ndcgs.append(dcg / ideal)
             hits.append(float(count > 0))
             complete.append(float(count >= target["required"]))
         score[f"known_recall@{k}"] = sum(recalls) / len(recalls)
+        score[f"capped_recall@{k}"] = sum(capped) / len(capped)
         score[f"known_ndcg@{k}"] = sum(ndcgs) / len(ndcgs)
         score[f"hit@{k}"] = sum(hits) / len(hits)
         score[f"target_complete@{k}"] = sum(complete) / len(complete)

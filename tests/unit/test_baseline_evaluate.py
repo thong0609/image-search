@@ -44,3 +44,17 @@ def test_empty_predictions_have_zero_scores():
     score = score_query(query(), {"targets": [{"image_ids": ["a"], "required": 1}]}, [])
     assert score["known_recall@10"] == 0
     assert score["known_ndcg@10"] == 0
+
+
+def test_capped_recall_reaches_one_when_top_k_is_full_of_known_answers():
+    truth = [f"i{n}" for n in range(15)]
+    results = [{"image_id": i} for i in truth[:10]]
+    score = score_query(query(), {"targets": [{"image_ids": truth, "required": 1}]}, results)
+    assert score["known_recall@10"] == 10 / 15
+    assert score["capped_recall@10"] == 1
+    small = score_query(
+        query(),
+        {"targets": [{"image_ids": ["a", "b"], "required": 1}]},
+        results[:0] + [{"image_id": "a"}],
+    )
+    assert small["capped_recall@10"] == 0.5
