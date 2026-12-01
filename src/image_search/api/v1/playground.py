@@ -39,6 +39,4 @@ def run_query(
         ) from None
     except Exception:
         # Không trả exception của DB/provider vì có thể chứa đường dẫn hoặc thông tin cấu hình.
-        raise HTTPException(
-            503, "Backend chưa sẵn sàng. Kiểm tra OpenAI, Qdrant và Neo4j."
-        ) from None
+        raise HTTPException(503, "Backend chưa sẵn sàng. Kiểm tra Qdrant và Neo4j.") from None
