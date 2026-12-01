@@ -57,7 +57,7 @@ function seconds(ms: number) {
 }
 const timingLabels: Record<string, string> = {
   planner: "Planner",
-  startup: "Nạp dữ liệu / model",
+  startup: "Khác (gắn nhãn, ghép kết quả)",
   embedding: "Embedding",
   retrieval: "Retrieval",
   queue: "Chờ lượt",
@@ -66,6 +66,7 @@ const timingLabels: Record<string, string> = {
   paper_query: "Paper: truy vấn graph",
   paper_pending: "Paper: chờ kết quả",
   paper_wait: "Paper: tổng chờ",
+  rerank: "Rerank (cross-encoder)",
   total: "Tổng",
 };
 const paperModes: Record<string, string> = {
@@ -317,8 +318,7 @@ function PlaygroundForm() {
                 Đang lập kế hoạch và xử lý yêu cầu
               </p>
               <p className="text-sm text-muted-foreground">
-                Lần chạy đầu tiên sau khi khởi động có thể cần nạp model
-                embedding và Stanza.
+                Model và dữ liệu đã được nạp sẵn khi server khởi động.
               </p>
             </div>
           </Card>
@@ -537,7 +537,6 @@ function PlaygroundForm() {
                     ))}
                   </dl>
                   <p className="text-xs text-muted-foreground">
-                    Thời gian tổng có tính cả nạp model ở lần tìm ảnh đầu tiên.
                     Điểm xếp hạng không phải xác suất đúng.
                   </p>
                   <details className="text-sm">

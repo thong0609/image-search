@@ -229,3 +229,13 @@ def test_paper_fallback_skips_the_model_and_searches_without_a_plan(model, monke
     result = service.run("bến đò có cổng chào lớn", "search", "hybrid")
     assert result["planner"]["route"] == "paper_fallback" and result["planner"]["plan"] is None
     service.search.retrieve.assert_called_once_with("bến đò có cổng chào lớn", None, "hybrid")
+
+
+def test_other_time_excludes_steps_that_are_reported_separately(model):
+    service = PlaygroundService(SearchService("/unused"))
+    service.search.load = Mock()
+    timing = {"embedding": 50, "retrieval": 40, "preparation": 30, "paper_wait": 20, "rerank": 100}
+    service.search.retrieve = Mock(return_value={"groups": [], "timing_ms": dict(timing)})
+    result = service.run("ảnh A", "search", "hybrid")
+    assert result["timing_ms"]["rerank"] == 100
+    assert 0 <= result["timing_ms"]["startup"] < 50
