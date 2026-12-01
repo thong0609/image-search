@@ -68,6 +68,7 @@ def test_preparation_warms_text_encoder_and_retrieval_without_planner(tmp_path):
     service.encoder = Mock()
     service.encoder.encode_texts.return_value = (["vector"], [{}])
     service.engine = Mock()
+    service.engine.settings.rerank_model = ""
     service.plan = Mock(side_effect=AssertionError("No paid planner during startup"))
     preparation = SearchPreparation(service)
     preparation.close()

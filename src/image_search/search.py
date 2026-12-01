@@ -38,6 +38,8 @@ class SearchService:
         self.plans = PlanCache(PlannerSettings().cache_size)
         self.paper = None
         self.paper_pool = None
+        self.reranker = None
+        self.reranker_model = None
 
     def load(self, needs_encoder=True, *, refresh=False):
         from image_search.embedding.settings import EmbeddingSettings
@@ -153,6 +155,7 @@ class SearchService:
             paper = self.paper_fallback()  # loads snapshot, gazetteer and parser when enabled
             if paper is not None:
                 paper.warm()
+            self.load_reranker()
 
     def local_plan(self, text):
         with span("planner_settings_ms"):
@@ -271,7 +274,24 @@ class SearchService:
             result["timing_ms"].update(queue=wait_ms, preparation=prepare_ms)
         if pending is not None:
             self.apply_paper(fallback, pending, result)
+        if self.reranker is not None and engine.settings.rerank_model:
+            from image_search.retrieval.rerank import rerank_groups
+
+            started = time.perf_counter()
+            rerank_groups(self.reranker, engine.catalog, result, text, engine.settings.rerank_top)
+            result["timing_ms"]["rerank"] = (time.perf_counter() - started) * 1000
         return result
+
+    def load_reranker(self):
+        """Cross-encoder when configured; loaded once and reused across snapshots."""
+        settings = self.engine.settings
+        if not settings.rerank_model:
+            self.reranker = None
+        elif self.reranker is None or self.reranker_model != settings.rerank_model:
+            from image_search.retrieval.rerank import CrossEncoderReranker
+
+            self.reranker = CrossEncoderReranker(settings.rerank_model, settings.rerank_threads)
+            self.reranker_model = settings.rerank_model
 
     @staticmethod
     def apply_paper(fallback, pending, result):

@@ -34,3 +34,7 @@ class RetrievalSettings(BaseSettings):
     place_keep: int = Field(default=0, ge=0, le=100)
     # Bỏ mở rộng khi nơi đứng đầu đã có từ chừng này ảnh trong top 10 (đã được phủ).
     place_covered: int = Field(default=3, ge=1, le=10)
+    # Cross-encoder xếp lại các ảnh đầu mỗi nhóm; rỗng là tắt.
+    rerank_model: str = ""
+    rerank_top: int = Field(default=20, ge=2, le=100)
+    rerank_threads: int = Field(default=4, ge=1, le=64)

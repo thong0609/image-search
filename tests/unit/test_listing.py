@@ -209,3 +209,15 @@ def test_round_robin_keeps_first_rank_and_drops_duplicates():
 
     merged = round_robin([rows("a", "b"), rows("a", "c", "d"), rows("e")])
     assert [r["image_id"] for r in merged] == ["a", "e", "b", "c", "d"]
+
+
+def test_rerank_groups_reorders_only_the_head_and_keeps_every_image():
+    from image_search.retrieval.rerank import rerank_groups
+
+    records = {i: [{"entity_name": i, "mo_ta": f"mô tả {i}"}] for i in "abcd"}
+    reranker = Mock()
+    reranker.scores.side_effect = lambda query, texts: [len(t) if "c" in t else 0 for t in texts]
+    result = {"groups": [{"search_text": "câu", "results": rows("a", "b", "c", "d")}]}
+    rerank_groups(reranker, SimpleNamespace(records=records), result, "câu", 3)
+    assert [r["image_id"] for r in result["groups"][0]["results"]] == ["c", "a", "b", "d"]
+    reranker.scores.assert_called_once_with("câu", ["a. mô tả a", "b. mô tả b", "c. mô tả c"])
