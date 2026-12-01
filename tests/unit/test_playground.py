@@ -88,27 +88,40 @@ def planned(clarify=False):
 
 @pytest.fixture
 def model(monkeypatch):
-    monkeypatch.setenv("IMAGE_SEARCH_PLANNER_LOCAL_MODE", "off")
-    pytest.importorskip("openai")
-    from image_search.planner import router
+    """Bộ luật của SearchService trả kế hoạch; playground không có đường gọi LLM."""
+    from image_search.planner.heuristic import Decision
+    from image_search.planner.schemas import QueryPlan
 
-    client = Mock()
-    client.__enter__ = Mock(return_value=client)
-    client.__exit__ = Mock(return_value=False)
-    monkeypatch.setattr(router, "make_client", lambda _: client)
-    route = Mock(return_value=planned())
-    monkeypatch.setattr(router, "route_query", route)
-    return route
+    rules = Mock(return_value=Decision(QueryPlan.model_validate(planned()["plan"]), "rule"))
+    monkeypatch.setattr(SearchService, "local_plan", rules)
+    rules.plan_with = lambda raw: setattr(
+        rules, "return_value", Decision(None if raw is None else QueryPlan.model_validate(raw), "x")
+    )
+    return rules
 
 
 def test_planner_only_does_not_load_encoder_or_retrieval(model):
     service = PlaygroundService(SearchService("/unused"))
-    service.search.load = Mock(side_effect=AssertionError("Không nạp retrieval"))
+    service.search.load = Mock()
+    service.search.retrieve = Mock(side_effect=AssertionError("Không chạy retrieval"))
     result = service.run("ảnh A", "planner", "hybrid")
     assert result["planner"]["status"] == "ok"
+    assert result["planner"]["route"] == "heuristic"
     assert result["execution"] is None
-    model.assert_called_once()
-    service.search.load.assert_not_called()
+    model.assert_called_once_with("ảnh A")
+    service.search.load.assert_called_once_with(False)
+
+
+def test_playground_never_creates_an_llm_client(model, monkeypatch):
+    pytest.importorskip("openai")
+    from image_search.planner import router
+
+    monkeypatch.setattr(router, "make_client", Mock(side_effect=AssertionError("Không gọi LLM")))
+    service = PlaygroundService(SearchService("/unused"))
+    service.search.load = Mock()
+    for raw in (planned()["plan"], None):
+        model.plan_with(raw)
+        assert service.run("ảnh A", "planner", "hybrid")["planner"]["input_tokens"] == 0
 
 
 def listing_engine(strict):
@@ -129,28 +142,26 @@ def listing_engine(strict):
     return engine
 
 
-def test_planner_error_still_lists_images_from_the_whole_query(model):
+def test_query_without_rule_plan_still_lists_images_from_the_whole_query(model, monkeypatch):
+    monkeypatch.setenv("IMAGE_SEARCH_PAPER_FALLBACK", "false")
     service = PlaygroundService(SearchService("/unused"))
     service.search.load = Mock()
     service.search.engine = listing_engine(None)
-    model.return_value = {
-        "status": "error",
-        "error_code": "invalid_plan",
-        "plan": None,
-        "latency_ms": 5,
-    }
-    execution = service.run("ảnh A", "search", "keyword")["execution"]
+    model.plan_with(None)
+    result = service.run("ảnh A", "search", "keyword")
     service.search.engine.execute.assert_not_called()
+    assert result["planner"]["route"] == "whole_query"
+    execution = result["execution"]
     assert execution["status"] == "fallback_results"
     assert execution["groups"][0]["results"][0]["entity_names"] == ["Cửa hàng C"]
 
 
 def test_clarification_does_not_trigger_retrieval(model):
     service = PlaygroundService(SearchService("/unused"))
-    service.search.load = Mock(side_effect=AssertionError("Không nạp retrieval"))
-    model.return_value = planned(clarify=True)
+    service.search.load = Mock()
+    service.search.retrieve = Mock(side_effect=AssertionError("Không chạy retrieval"))
+    model.plan_with(planned(clarify=True)["plan"])
     assert service.run("ảnh A", "search", "hybrid")["execution"]["status"] == "needs_clarification"
-    service.search.load.assert_not_called()
 
 
 def test_keyword_search_uses_pipeline_and_provides_same_origin_image_urls(model):
@@ -174,7 +185,7 @@ def test_keyword_search_uses_pipeline_and_provides_same_origin_image_urls(model)
         }
     )
     result = service.run("ảnh A", "search", "keyword")
-    service.search.load.assert_called_once_with(False)
+    assert {c.args for c in service.search.load.call_args_list} == {(False,)}
     assert service.search.engine.execute.call_args.args[1:] == ("keyword", {})
     image, other = result["execution"]["groups"][0]["results"]
     assert other["entity_names"] == ["Cửa hàng C"] and other["source"] == "query"
@@ -184,7 +195,7 @@ def test_keyword_search_uses_pipeline_and_provides_same_origin_image_urls(model)
     assert "local_path" not in str(result)
 
 
-def test_busy_service_prevents_duplicate_paid_requests(model):
+def test_busy_service_prevents_duplicate_runs(model):
     service = PlaygroundService(SearchService("/unused"))
     service.lock.acquire()
     try:
@@ -197,7 +208,8 @@ def test_busy_service_prevents_duplicate_paid_requests(model):
 
 def test_retrieval_failure_preserves_plan_without_leaking_error(model):
     service = PlaygroundService(SearchService("/unused"))
-    service.search.load = Mock(side_effect=ConnectionError("secret database address"))
+    service.search.load = Mock()
+    service.search.retrieve = Mock(side_effect=ConnectionError("secret database address"))
     result = service.run("ảnh A", "search", "hybrid")
     assert result["planner"]["status"] == "ok"
     assert result["planner"]["plan"]
@@ -213,7 +225,7 @@ def test_paper_fallback_skips_the_model_and_searches_without_a_plan(model, monke
     service.search.retrieve = Mock(
         return_value={"groups": [], "timing_ms": {"embedding": 0, "retrieval": 0}}
     )
+    model.plan_with(None)
     result = service.run("bến đò có cổng chào lớn", "search", "hybrid")
-    model.assert_not_called()
     assert result["planner"]["route"] == "paper_fallback" and result["planner"]["plan"] is None
     service.search.retrieve.assert_called_once_with("bến đò có cổng chào lớn", None, "hybrid")

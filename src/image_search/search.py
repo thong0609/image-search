@@ -11,13 +11,16 @@ from threading import Lock
 from PIL import Image, ImageOps
 
 from image_search.config import current_settings
-from image_search.planner.cache import PlanCache, normalize_query
 from image_search.planner.heuristic import Decision, HeuristicPlanner
-from image_search.planner.schemas import QueryPlan
 from image_search.planner.settings import PlannerSettings
 from image_search.timing import profile_result, span, timed
 
 THUMBNAIL_SIZE = (640, 480)
+
+
+def display_order(rows):
+    """Ảnh khớp lên trước, giữ thứ hạng trong từng tầng; giao diện chèn vạch ngăn."""
+    return sorted(rows, key=lambda r: r.get("match") != "strong")
 
 
 class SearchService:
@@ -35,7 +38,6 @@ class SearchService:
         self.background_preparation = False
         self.refresh_requested = None
         self.local_planner = HeuristicPlanner()
-        self.plans = PlanCache(PlannerSettings().cache_size)
         self.paper = None
         self.paper_pool = None
         self.reranker = None
@@ -181,61 +183,26 @@ class SearchService:
 
     @timed("planner_ms")
     def plan(self, text, diagnostics=None):
-        """(Kế hoạch hoặc None nếu planner không dùng được, có lấy từ cache không)."""
-        with span("planner_settings_ms"):
-            settings = current_settings(PlannerSettings)
+        """(Kế hoạch của bộ luật hoặc None, False). Không gọi LLM.
+
+        Câu bộ luật không lập được kế hoạch trả None: retrieve() tìm cả câu, kèm nhánh paper
+        khi bật. Phần tử thứ hai giữ cho API cũ (plan_cached), luôn False.
+        """
         with self.lock, span("planner_load_ms"):
             self.load(False)
             open_graph = (
-                self.engine.graph_store
-                if self.engine is not None
+                self.engine is not None
                 and getattr(self.engine.graph_store, "open_graph_enabled", False) is True
-                else None
             )
         decision = self.local_plan(text)
         if diagnostics is not None:
             diagnostics.update(decision.metadata())
+        # Bước graph kiểu cũ không chạy trên graph quan hệ mở: tìm cả câu thay vì gọi model.
         if decision.plan is not None and not (
             open_graph and any(s.action == "resolve_entity" or s.graph for s in decision.plan.steps)
         ):
             return decision.plan, False
-        with span("planner_settings_ms"):
-            paper = decision.plan is None and self.paper_enabled()
-        if paper:
-            # Structured fallback replaces the online planner: no LLM wait (P90 budget).
-            return None, False
-        # Imported only on the LLM path: the OpenAI SDK costs ~0.5 s on first import.
-        from image_search.planner.router import PROMPT, make_client, route_query
-
-        def create():
-            with make_client(settings) as client:
-                if open_graph is not None:
-                    from image_search.planner.open_graph import route_open
-
-                    return route_open(text, open_graph, settings, client, diagnostics)
-                result = route_query(text, settings, client)
-            if result["status"] != "ok":
-                logging.getLogger(__name__).warning("Planner error: %s", result["error_code"])
-                return None
-            return QueryPlan.model_validate(result["plan"])
-
-        # Đổi prompt/model/mức suy luận thì kế hoạch cũ không được dùng lại.
-        from image_search.planner.open_graph import PROMPT as OPEN_PROMPT
-
-        key = (
-            normalize_query(text),
-            OPEN_PROMPT if open_graph else PROMPT,
-            settings.model,
-            settings.reasoning_effort,
-            open_graph.graph_hash if open_graph else None,
-        )
-        try:
-            return self.plans.get_or_create(key, create)
-        except ValueError as error:
-            logging.getLogger(__name__).warning("Planner unavailable: %s", type(error).__name__)
-            if open_graph is not None:
-                raise
-            return None, False
+        return None, False
 
     @staticmethod
     def paper_enabled():
@@ -371,9 +338,7 @@ class SearchService:
         for group in result["groups"]:
             scope = set(group.get("entity_scope") or [])
             items = []
-            # Ảnh khớp lên trước, giữ thứ hạng trong từng tầng; giao diện chèn vạch ngăn.
-            ranked = sorted(group["results"], key=lambda r: r.get("match") != "strong")
-            for row in ranked:
+            for row in display_order(group["results"]):
                 record = self.records_for(row["image_id"], scope)[0]
                 items.append(
                     {

@@ -5,7 +5,7 @@ import time
 from threading import Lock
 
 from image_search.planner.schemas import QueryPlan
-from image_search.planner.settings import PlannerSettings
+from image_search.search import display_order
 
 
 class PlaygroundBusy(Exception):
@@ -18,7 +18,7 @@ class PlaygroundService:
         self.lock = Lock()
 
     def run(self, text, mode, method):
-        # Không xếp hàng thêm các lượt gọi có phí nếu người dùng bấm nhiều lần.
+        # Không xếp hàng thêm lượt chạy nặng nếu người dùng bấm nhiều lần.
         if not self.lock.acquire(blocking=False):
             raise PlaygroundBusy
         try:
@@ -27,88 +27,33 @@ class PlaygroundService:
             self.lock.release()
 
     def _run(self, text, mode, method):
-        from image_search.planner.router import make_client, route_query
-
         started = time.perf_counter()
-        settings = PlannerSettings()
-        decision = self.search.local_plan(text) if settings.local_mode == "heuristic" else None
-        if mode == "search" and self.search.library is not None:
-            with self.search.lock:
-                self.search.load(False)
-        engine = getattr(self.search, "engine", None)
-        graph = (
-            engine.graph_store
-            if engine is not None
-            and getattr(engine.graph_store, "open_graph_enabled", False) is True
-            else None
+        # Cùng cơ chế với màn hình tìm ảnh: bộ luật, không có kế hoạch thì tìm cả câu/paper.
+        details = {}
+        plan, _ = self.search.plan(text, details)
+        route = (
+            "heuristic"
+            if plan is not None
+            else "paper_fallback"
+            if self.search.paper_enabled()
+            else "whole_query"
         )
-        if (
-            decision is not None
-            and decision.plan is not None
-            and not (
-                graph and any(s.action == "resolve_entity" or s.graph for s in decision.plan.steps)
-            )
-        ):
-            planner = {
-                "text": text,
-                "status": "ok",
-                "plan": decision.plan.model_dump(),
-                "draft": None,
-                "error_code": None,
-                "model_requested": None,
-                "model_returned": None,
-                "input_tokens": 0,
-                "output_tokens": 0,
-                "cached_input_tokens": 0,
-                "estimated_cost_usd": 0,
-                "latency_ms": (time.perf_counter() - started) * 1000,
-                **decision.metadata(),
-            }
-        elif self.search.paper_enabled():
-            # No online planner: retrieval runs the paper fallback for plan=None.
-            planner = {
-                "text": text,
-                "status": "ok",
-                "plan": None,
-                "draft": None,
-                "error_code": None,
-                "model_requested": None,
-                "model_returned": None,
-                "input_tokens": 0,
-                "output_tokens": 0,
-                "cached_input_tokens": 0,
-                "estimated_cost_usd": 0,
-                "latency_ms": (time.perf_counter() - started) * 1000,
-                **(decision.metadata() if decision else {}),
-                "route": "paper_fallback",
-            }
-        else:
-            with make_client(settings) as client:
-                if graph is not None:
-                    from image_search.planner.open_graph import route_open
-
-                    details = {}
-                    plan = route_open(text, graph, settings, client, details)
-                    planner = {
-                        "text": text,
-                        "status": "ok",
-                        "plan": plan.model_dump(),
-                        "draft": None,
-                        "error_code": None,
-                        "latency_ms": (time.perf_counter() - started) * 1000,
-                        **details,
-                    }
-                else:
-                    planner = route_query(text, settings, client)
-            planner.update(
-                decision.metadata()
-                if decision
-                else {
-                    "route": "llm",
-                    "reason": "disabled",
-                    "version": None,
-                }
-            )
+        planner = {
+            "text": text,
+            "status": "ok",
+            "plan": plan.model_dump() if plan is not None else None,
+            "draft": None,
+            "error_code": None,
+            "model_requested": None,
+            "model_returned": None,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached_input_tokens": 0,
+            "estimated_cost_usd": 0,
+            "latency_ms": (time.perf_counter() - started) * 1000,
+            **details,
+            "route": route,
+        }
         # Kết quả chẩn đoán không chứa credentials hoặc đường dẫn file ảnh.
         result = {
             "text": text,
@@ -161,6 +106,7 @@ class PlaygroundService:
         timing["startup"] = elapsed - timing["embedding"] - timing["retrieval"]
         for group in execution["groups"]:
             scope = set(group.get("entity_scope") or [])
+            group["results"] = display_order(group["results"])
             for row in group["results"]:
                 matched = self.search.records_for(row["image_id"], scope)
                 row["image_url"] = f"/v1/images/{row['image_id']}/thumbnail"
