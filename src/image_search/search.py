@@ -182,8 +182,6 @@ class SearchService:
     @timed("planner_ms")
     def plan(self, text, diagnostics=None):
         """(Kế hoạch hoặc None nếu planner không dùng được, có lấy từ cache không)."""
-        from image_search.planner.router import PROMPT, make_client, route_query
-
         with span("planner_settings_ms"):
             settings = current_settings(PlannerSettings)
         with self.lock, span("planner_load_ms"):
@@ -206,6 +204,8 @@ class SearchService:
         if paper:
             # Structured fallback replaces the online planner: no LLM wait (P90 budget).
             return None, False
+        # Imported only on the LLM path: the OpenAI SDK costs ~0.5 s on first import.
+        from image_search.planner.router import PROMPT, make_client, route_query
 
         def create():
             with make_client(settings) as client:
