@@ -157,6 +157,16 @@ class SearchService:
                 paper.warm()
             self.load_reranker()
 
+    WARMUP_QUERY = "ảnh khu chợ có cổng màu đỏ"
+
+    def warm_requests(self):
+        """One request-shaped run (rule planner, visible-image filter, paper, rerank); no LLM."""
+        try:
+            self.local_plan(self.WARMUP_QUERY)
+            self.retrieve(self.WARMUP_QUERY, None)
+        except Exception as error:  # noqa: BLE001 - warm-up must never block readiness
+            logging.getLogger(__name__).warning("Request warm-up failed: %s", type(error).__name__)
+
     def local_plan(self, text):
         with span("planner_settings_ms"):
             disabled = current_settings(PlannerSettings).local_mode == "off"
