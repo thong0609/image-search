@@ -216,8 +216,28 @@ def test_rerank_groups_reorders_only_the_head_and_keeps_every_image():
 
     records = {i: [{"entity_name": i, "mo_ta": f"mô tả {i}"}] for i in "abcd"}
     reranker = Mock()
-    reranker.scores.side_effect = lambda query, texts: [len(t) if "c" in t else 0 for t in texts]
+    reranker.score_pairs.side_effect = lambda pairs: [1.0 if "c." in t else 0.0 for _, t in pairs]
     result = {"groups": [{"search_text": "câu", "results": rows("a", "b", "c", "d")}]}
     rerank_groups(reranker, SimpleNamespace(records=records), result, "câu", 3)
     assert [r["image_id"] for r in result["groups"][0]["results"]] == ["c", "a", "b", "d"]
-    reranker.scores.assert_called_once_with("câu", ["a. mô tả a", "b. mô tả b", "c. mô tả c"])
+    reranker.score_pairs.assert_called_once_with(
+        [("câu", "a. mô tả a"), ("câu", "b. mô tả b"), ("câu", "c. mô tả c")]
+    )
+
+
+def test_rerank_budget_is_split_across_groups_in_one_model_call():
+    from image_search.retrieval.rerank import rerank_groups
+
+    records = {i: [{"entity_name": i, "mo_ta": ""}] for i in "abcdefgh"}
+    reranker = Mock()
+    reranker.score_pairs.side_effect = lambda pairs: [0.0] * len(pairs)
+    result = {
+        "groups": [
+            {"search_text": "một", "results": rows("a", "b", "c", "d")},
+            {"search_text": "hai", "results": rows("e", "f", "g", "h")},
+        ]
+    }
+    rerank_groups(reranker, SimpleNamespace(records=records), result, "câu", 4)
+    pairs = reranker.score_pairs.call_args.args[0]
+    assert [q for q, _ in pairs] == ["một", "một", "hai", "hai"]
+    assert [r["image_id"] for r in result["groups"][1]["results"]] == ["e", "f", "g", "h"]

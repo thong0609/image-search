@@ -103,7 +103,9 @@ class PlaygroundService:
         execution = self.search.retrieve(text, plan, method)
         timing.update(execution.pop("timing_ms"))
         elapsed = (time.perf_counter() - begin) * 1000
-        timing["startup"] = elapsed - timing["embedding"] - timing["retrieval"]
+        # Phần còn lại sau các bước đã đo riêng; model đã nạp sẵn khi server khởi động.
+        measured = ("embedding", "retrieval", "preparation", "queue", "paper_wait", "rerank")
+        timing["startup"] = max(0.0, elapsed - sum(timing.get(k, 0) for k in measured))
         for group in execution["groups"]:
             scope = set(group.get("entity_scope") or [])
             group["results"] = display_order(group["results"])

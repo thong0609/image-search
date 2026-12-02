@@ -20,14 +20,17 @@ class CrossEncoderReranker:
         self.scores("ảnh", ["ảnh"])  # warm-up
 
     def scores(self, query, texts):
+        return self.score_pairs([(query, t) for t in texts])
+
+    def score_pairs(self, pairs):
         torch = self.torch
         with self.lock, torch.inference_mode():
             previous = torch.get_num_threads()
             torch.set_num_threads(self.threads)
             try:
                 encoded = self.tokenizer(
-                    [query] * len(texts),
-                    texts,
+                    [q for q, _ in pairs],
+                    [t for _, t in pairs],
                     truncation=True,
                     max_length=self.max_length,
                     padding=True,
@@ -44,16 +47,30 @@ def document(records):
 
 
 def rerank_groups(reranker, catalog, result, text, top):
-    """Reorder the first `top` results of each group by cross-encoder score; tail unchanged."""
-    for group in result["groups"]:
-        rows = group["results"]
-        head = [r for r in rows[:top] if catalog.records.get(r["image_id"])]
+    """Reorder the head of each group by cross-encoder score; tail unchanged.
+
+    `top` is a budget of pairs for the whole query, split across groups and scored in one
+    model call, so multi-target queries cost about the same as single ones.
+    """
+    groups = [g for g in result["groups"] if len(g["results"]) >= 2]
+    if not groups:
+        return result
+    share = max(2, top // len(groups))
+    heads, pairs = [], []
+    for group in groups:
+        head = [r for r in group["results"][:share] if catalog.records.get(r["image_id"])]
+        query = group.get("search_text") or text
+        heads.append(head)
+        pairs += [(query, document(catalog.records[r["image_id"]])) for r in head]
+    if not pairs:
+        return result
+    scores = reranker.score_pairs(pairs)
+    start = 0
+    for group, head in zip(groups, heads, strict=True):
+        part, start = scores[start : start + len(head)], start + len(head)
         if len(head) < 2:
             continue
-        query = group.get("search_text") or text
-        scores = reranker.scores(query, [document(catalog.records[r["image_id"]]) for r in head])
-        order = sorted(range(len(head)), key=lambda i: -scores[i])
-        ranked = [head[i] for i in order]
+        ranked = [head[i] for i in sorted(range(len(head)), key=lambda i: -part[i])]
         kept = {r["image_id"] for r in ranked}
-        group["results"] = ranked + [r for r in rows if r["image_id"] not in kept]
+        group["results"] = ranked + [r for r in group["results"] if r["image_id"] not in kept]
     return result
