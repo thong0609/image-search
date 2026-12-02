@@ -1,7 +1,8 @@
 # Báo cáo kỹ thuật: hệ thống tìm ảnh tiếng Việt
 
-Cập nhật 25/11/2026, nhánh `feat/improve-planner`. Tài liệu mô tả hệ thống **đang chạy** từ dữ liệu đến giao
-diện: mỗi bước làm gì, dùng kỹ thuật gì, vì sao chọn, còn lỗi và hạn chế nào, nguyên nhân và hướng cải thiện.
+Viết ngày 25/11/2026, cập nhật 02/12/2026: tìm kiếm dùng bộ luật và nhánh paper, không gọi API ngoài.
+Tài liệu mô tả hệ thống từ dữ liệu đến giao diện: mỗi bước làm gì, dùng kỹ thuật gì, vì sao chọn, còn lỗi và hạn
+chế nào, nguyên nhân và hướng cải thiện. Số đo ghi kèm ngày đo; mục nào chưa đo lại vẫn là số ngày 25/11.
 Phần mới chỉ có thiết kế được ghi rõ là chưa triển khai.
 
 Cách đọc phần "Vì sao chọn":
@@ -13,7 +14,7 @@ Cách đọc phần "Vì sao chọn":
 Mục lục: [1. Tổng quan](#1-tổng-quan) · [2. Dữ liệu](#2-dữ-liệu-đầu-vào) · [3. Tải ảnh](#3-tải-và-kiểm-tra-ảnh) ·
 [4. Embedding và Qdrant](#4-embedding-ảnh-và-qdrant) · [5. Graph](#5-graph-quan-hệ-neo4j) ·
 [6. BM25](#6-tìm-theo-từ-khóa-bm25) · [7. Planner](#7-planner-hiểu-câu-hỏi) · [8. Suy ra kế hoạch](#8-suy-ra-kế-hoạch-bằng-code) ·
-[9. Cache](#9-cache-kế-hoạch) · [10. Phạm vi nơi chứa](#10-xác-định-nơi-chứa-qua-graph) · [11. Visual bridge](#11-visual-bridge) ·
+[9. Nhánh paper](#9-nhánh-paper-phân-tích-cú-pháp) · [10. Phạm vi nơi chứa](#10-xác-định-nơi-chứa-qua-graph) · [11. Visual bridge](#11-visual-bridge) ·
 [12. Hybrid](#12-tìm-hybrid-và-rrf) · [13. Danh sách](#13-ghép-danh-sách-kết-quả) · [14. API](#14-backend-api) ·
 [15. Frontend](#15-frontend) · [16. Đánh giá](#16-đánh-giá-chất-lượng) · [17. Độ trễ](#17-độ-trễ-toàn-hệ-thống) ·
 [18. Vận hành](#18-vận-hành-bảo-mật-kiểm-thử) · [19. Tổng hợp vấn đề](#19-tổng-hợp-vấn-đề-và-thứ-tự-cải-thiện) · [20. Thuật ngữ](#20-thuật-ngữ)
@@ -62,14 +63,17 @@ flowchart TB
     end
     subgraph ON["Phục vụ câu hỏi"]
         UI["Next.js"] --> API["FastAPI"]
-        API --> CACHE{"Có kế hoạch trong cache?"}
-        CACHE -->|không| LLM["Planner: GPT-5 mini"]
-        LLM --> COMP["Code suy ra kế hoạch"]
-        CACHE -->|có| EXEC["Executor"]
-        COMP --> EXEC
+        API --> RULE{"Bộ luật lập được kế hoạch?"}
+        RULE -->|có| COMP["Code suy ra kế hoạch"]
+        COMP --> EXEC["Executor"]
+        RULE -->|không| WHOLE["Tìm cả câu"]
+        RULE -->|không| PAPER["Nhánh paper: phân tích cú pháp"]
+        PAPER --> WHOLE
         EXEC --> LIST["Ghép danh sách ảnh"]
+        WHOLE --> LIST
         LIST --> API
     end
+    PAPER <--> NEO
     EXEC <--> NEO
     EXEC <--> QD
     EXEC <--> BM["BM25 trong RAM"]
@@ -79,28 +83,29 @@ flowchart TB
 
 ### 1.4. Luồng một câu multi-hop
 
+Bộ luật chưa lập kế hoạch cho câu multi-hop, nên câu này đi qua tìm cả câu và nhánh paper:
+
 ```mermaid
 sequenceDiagram
     actor U as Người dùng
     participant F as Next.js
     participant A as FastAPI
-    participant P as Planner
+    participant P as Nhánh paper
     participant N as Neo4j
     participant R as Qdrant và BM25
     U->>F: Ảnh bán bánh bao trong bến xe ở Hà Nội có mặt tiền đèn chữ xanh
     F->>A: POST /v1/search
-    A->>P: Phân tích câu
-    P-->>A: Ảnh đích, nơi chứa, điều kiện của ai
-    Note over A: Code suy ra hai bước phụ thuộc nhau
-    A->>N: Bến xe nào có thể ở Hà Nội
-    N-->>A: Phạm vi entity
-    A->>R: Ảnh giống mặt tiền đèn chữ xanh, trong phạm vi
-    R-->>A: Ảnh bằng chứng
-    Note over A: Chọn nơi có ảnh khớp nhất
-    A->>R: Ảnh bán bánh bao tại nơi đã chọn
-    A->>R: Tìm nguyên câu trên toàn kho
-    R-->>A: Hai danh sách
-    Note over A: Xen kẽ hai danh sách
+    Note over A: Bộ luật không lập được kế hoạch
+    par Song song
+        A->>R: Tìm nguyên câu trên toàn kho
+        R-->>A: Danh sách ảnh
+    and
+        A->>P: Phân tích cú pháp câu
+        P->>N: Nơi khớp pattern (bến xe, Hà Nội, mặt tiền)
+        N-->>P: Phạm vi entity
+        P-->>A: Các tầng phạm vi
+    end
+    Note over A: Ảnh thuộc phạm vi lên trước, không thêm hay bớt ảnh
     A-->>F: 20 ảnh
     F-->>U: Lưới ảnh
 ```
@@ -115,7 +120,7 @@ sequenceDiagram
 | Graph DB | Neo4j Community 5.26.33 (driver 6.4) | Entity, quan hệ |
 | Embedding | SigLIP 2 base patch16 224, PyTorch 2.15 CPU, Transformers 4.57 | Ảnh và chữ chung không gian 768 chiều |
 | Từ khóa | BM25 tự cài bằng NumPy | Khớp chữ trên metadata |
-| LLM | OpenAI `gpt-5-mini-2025-08-07`, Responses API | Phân tích câu hỏi |
+| Phân tích câu | Bộ luật tự viết, Stanza 1.12.0 (CPU), RapidFuzz | Lập kế hoạch, nhánh paper |
 | Giao diện | Next.js 16.4, React 19.3, Tailwind 4.3, TanStack Query 5 | Màn hình tìm ảnh |
 | Công cụ | uv, Ruff, Pytest, Docker Compose, Node 24.22.2 | Cài đặt, kiểm tra |
 | Scaffold | PostgreSQL 17.6, SQLAlchemy, Alembic | Chưa dùng trong luồng tìm kiếm |
@@ -232,7 +237,7 @@ flowchart LR
 | Thiếu quan hệ: gần, cùng thành phố, ga thuộc tuyến | Ngoài schema | Mở schema khi có dữ liệu; "cùng thành phố" có thể suy từ `LOCATED_IN` |
 | 40 ghi chú chưa giải quyết | Metadata mơ hồ | Duyệt tay |
 | Một nơi nhiều node | Kế thừa từ dữ liệu nguồn | Gộp có kiểm soát, giữ ID nguồn |
-| Trích thủ công không mở rộng được | 185 nhóm làm tay | Trích bằng LLM có duyệt khi tăng dữ liệu (cần chốt lại C23) |
+| Trích thủ công không mở rộng được | 185 nhóm làm tay | Dùng pipeline trích xuất offline khi nhập CSV (chế độ luật hoặc lai), có duyệt trước khi công bố |
 | Neo4j có thể quá nặng cho 319 node | Kho nhỏ, mỗi câu 4–7 lượt gọi mạng, 22–73 ms | Giữ Neo4j làm nguồn chuẩn, nạp graph nhỏ vào RAM khi khởi động |
 
 ---
@@ -260,57 +265,33 @@ theo khoảng trắng; `k1=1,2`, `b=0,75`. Dựng trong RAM từ payload Qdrant.
 
 ## 7. Planner: hiểu câu hỏi
 
-**Cách làm.** Gửi câu hỏi và prompt `planner-draft-scope-v6` (khoảng 3.400 token) cho GPT-5 mini, mức suy luận `low`, bắt
-buộc trả JSON đúng schema. Model **không** quyết định loại câu hay các bước; nó chỉ trả lời: ảnh cần thấy gì, nơi chứa là
-gì, có tên riêng không, và **mỗi điều kiện thuộc ảnh hay thuộc nơi chứa**. Code: `planner/router.py`, `planner/draft.py`.
-
-```json
-{"targets": [{
-  "image_subject": "nhân viên bán bánh bao",
-  "entities": [{"id": "e1", "mention": "bến xe", "proper_name": null, "relation_groups": ["LOCATED_IN Hà Nội"]}],
-  "conditions": [{"text": "mặt tiền bật đèn chữ xanh", "owner": "e1"}]
-}]}
-```
-
-(Rút gọn để minh họa.)
+**Cách làm.** Bộ luật `heuristic-v2` (`IMAGE_SEARCH_PLANNER_LOCAL_MODE=heuristic`) chuẩn hóa câu, đối chiếu tên/alias với
+snapshot graph đang hoạt động (cho phép sai chính tả nhẹ bằng RapidFuzz), rồi tách **ảnh cần thấy gì** và **nơi chứa là gì**.
+Kết quả là một bản phân tích (QueryDraft) để code ở mục 8 suy ra các bước. Câu bộ luật không hiểu thì không lập kế hoạch: tìm
+cả câu, kèm nhánh paper ở mục 9. Code: `planner/heuristic.py`, `planner/draft.py`. Chi tiết: [planner local](design/local-planner.md).
 
 **Vì sao chọn**
 
-- **LLM** **[Kỹ thuật]**: câu tiếng Việt tự do, nhiều cách diễn đạt; chưa có dữ liệu để huấn luyện model riêng.
-- **GPT-5 mini, gọi OpenAI trực tiếp** **[Chốt C22]**.
-- **Chỉ hỏi vai của từng cụm** **[Đo, Chốt C25]**: bản cũ để model tự chọn loại câu chỉ đúng 11/18 câu multi-hop dev; bản này
-  15/18. Câu hỏi nhỏ và cục bộ dễ trả lời đúng hơn một quyết định tổng thể.
-- **Suy luận `low`** **[Đo]**: ở mức mặc định, 3/36 câu dùng hết 4.096 token mà chưa trả kết quả.
-- **JSON có schema** **[Kỹ thuật]**: không phải đoán định dạng; sai là báo lỗi.
+- **Luật chạy cục bộ** **[Đo]**: quyết định mất khoảng 3,4 ms (p90), không phụ thuộc dịch vụ ngoài, không tốn phí mỗi câu.
+- **Tên lấy từ graph đang phục vụ** **[Kỹ thuật]**: chỉ nhận tên thật sự có trong kho, không nhận tên bịa.
+- **Không chắc thì không lập kế hoạch** **[Kỹ thuật]**: tìm cả câu vẫn luôn trả danh sách (C27), an toàn hơn kế hoạch sai.
 
-**Chất lượng đã đo** (mỗi câu một lượt, trừ khi ghi khác)
+**Chất lượng đã đo** (230 câu dev, bộ v2)
 
-| Tập | Đúng route |
+| Loại câu | Lập được kế hoạch |
 |---|---:|
-| 20 câu multi-hop dev (bỏ 2 câu nhãn nghi vấn) | 15/18 |
-| Multi-hop test v2 | 17/23 |
-| Multi-hop v3 | 24/24 câu dương, 8/8 câu về nơi không có trong kho |
-| Single và multi-target v2 | 80/80 |
-| Cặp câu gần giống: nhận nhầm single thành multi-hop | 2/16 |
+| Single | 102/125 |
+| Multi-target | 72/74 |
+| Multi-hop | 0/31 |
+| Tổng | 174/230 (75,7%) |
 
-Rà 234 lượt đã lưu: 0 tên bịa, 1 kế hoạch sai cấu trúc; từ bị bỏ chủ yếu là lời dẫn. Lỗi chính là **gán vai**:
+Không thấy sai loại câu trong các câu được nhận. Đây là số đo trên dev dùng để phát triển luật, chưa phải bộ kiểm chứng độc lập.
 
-| Lỗi còn lại | Số câu đã biết | Nguyên nhân | Đề xuất |
-|---|---:|---|---|
-| "Loại + địa danh" bị coi là tên riêng ("khu chợ Nha Trang") | 7 | Câu mơ hồ thật; model **không biết kho có tên gì** | Đối chiếu tên với graph bằng code sau khi model trả lời |
-| Tên bị tách hoặc tuyến thành nơi riêng | 2 | Như trên | Khớp cụm tên dài nhất có trong kho |
-| Mô tả của nơi chứa bị gán cho ảnh (q0310) | 2 | Model xét khả năng cùng khung hình thay vì ngữ pháp | Kiểm tra vị trí cụm trong câu bằng code |
-| Nhận nhầm thành multi-hop ("tượng trên đỉnh đập") | 2 | Vị trí của ảnh bị hiểu thành đặc điểm nơi chứa | Quy tắc "X trên/cạnh/trước nơi" |
-| Kế hoạch sai cấu trúc (q0303) | 1 | Model xếp sai thứ tự entity | Thử lại một lần kèm lý do lỗi |
-| Kết quả dao động giữa các lượt | 31/36 qua hai lượt của bản trước | Model không tất định | Chuyển thêm luật sang code; không tăng thêm luật prompt |
-
-**Hạn chế**
-
-- **Chậm:** p50 10,7 giây, p90 16,4 giây (233 lượt). Thời gian ≈ 3,2 giây + 12 ms mỗi token sinh; trung vị 637 token, phần
-  lớn là suy luận ẩn (ước lượng từ độ dài JSON). Mục tiêu p90 300 ms **không thể đạt** khi câu phải chờ LLM qua mạng.
-- **Phụ thuộc dịch vụ ngoài:** mất mạng hoặc hết quota thì chỉ còn tìm cả câu.
-- **Chi phí** ước tính 0,0011–0,0024 USD mỗi câu theo các lượt đã chạy; chưa đối soát hóa đơn.
-- Prompt đã qua nhiều bản và chỉnh theo lỗi đã xem, nên có nguy cơ khớp quá với bộ cũ.
+| Vấn đề còn lại | Nguyên nhân | Đề xuất |
+|---|---|---|
+| Không lập kế hoạch cho multi-hop | Luật chỉ phủ mẫu tên + mô tả cảnh | Nhánh paper xếp lại kết quả (mục 9); mở rộng luật khi có bộ đo mới |
+| Tên mơ hồ, phủ định, quan hệ chưa hỗ trợ bị bỏ qua | Luật bảo thủ | Thêm mẫu từ câu thật, kiểm bằng unit test |
+| Luật phát triển trên dev | Chưa có bộ kiểm chứng sạch | Đo trên bộ mới (mục 16) |
 
 ---
 
@@ -343,25 +324,31 @@ cảnh khác của X; bỏ cụm hỏi về kho ("có ảnh nào không"); bù p
 | Vấn đề còn lại | Nguyên nhân | Đề xuất |
 |---|---|---|
 | Luật dựa trên chuỗi và biểu thức chính quy, có thể sai với cách nói lạ | Không có bộ phân tích cú pháp | Thêm test từ câu thật; thử phân tích phụ thuộc tiếng Việt |
-| Tìm vị trí cụm theo lần xuất hiện đầu; câu không dấu mà model thêm dấu thì bỏ qua luật | So chuỗi nguyên văn | So trên dạng bỏ dấu, dùng vị trí gần nhất |
+| Tìm vị trí cụm theo lần xuất hiện đầu | So chuỗi nguyên văn | So trên dạng bỏ dấu, dùng vị trí gần nhất |
 | Phủ định ("không có người") chỉ giữ trong kế hoạch, không loại ảnh | Chưa có bộ kiểm điều kiện | Reranker hoặc model hỏi đáp ảnh |
 | Giới hạn 5 mục tiêu, 4 entity, 3 cạnh | Giữ kế hoạch hữu hạn | Đủ cho dữ liệu hiện tại |
 
 ---
 
-## 9. Cache kế hoạch
+## 9. Nhánh paper: phân tích cú pháp
 
-**Cách làm.** LRU trong RAM, tối đa 1.000 kế hoạch; khóa gồm câu chuẩn hóa, prompt, model, mức suy luận. Câu trùng đang chạy
-dùng chung một lượt gọi. Code: `planner/cache.py`.
+**Cách làm.** Bật bằng `IMAGE_SEARCH_PAPER_FALLBACK=true`. Khi bộ luật không lập được kế hoạch, nhánh này chạy **song song**
+với tìm cả câu: Stanza phân tích cây phụ thuộc, ghép cặp thực thể–quan hệ theo phương pháp của Tsampos & Marakakis (2025),
+kiểm tra với schema graph rồi tra Neo4j; thêm bộ nhận địa danh tỉnh/thành. Kết quả là các tầng phạm vi (graph ∩ địa danh,
+rồi địa danh, rồi graph). Ảnh của tìm cả câu nằm trong phạm vi được đưa lên trước; **không thêm hay bớt ảnh**. Lỗi hoặc quá
+`IMAGE_SEARCH_PAPER_TIMEOUT` (2 giây) thì giữ thứ tự tìm cả câu. Code: `planner/paper/`.
 
-**Vì sao chọn:** câu lặp lại từ 15,8 giây còn p50/p90 200/239 ms **[Đo, một câu single]**. Chỉ lưu kế hoạch để ảnh mới vẫn được tìm
-thấy; để trong RAM vì không cần thêm hệ lưu trữ **[Kỹ thuật]**. Phân biệt chữ hoa vì prompt dựa vào chữ hoa để nhận tên.
+**Vì sao chọn**
+
+- **Chỉ xếp lại, không lọc** **[Kỹ thuật]**: phạm vi sai chỉ đổi thứ tự, không làm mất ảnh đúng.
+- **Chạy song song** **[Đo]**: thời gian chờ thêm p90 khoảng 60 ms.
+- **Cải thiện chủ yếu nhờ địa danh** **[Đo]**: trên 230 câu dev, nDCG@10 single robustness 0,808 → 0,930; multi-hop gần như
+  không đổi (0,408 → 0,409). Graph một mình gần như trung tính.
 
 | Vấn đề còn lại | Nguyên nhân | Đề xuất |
 |---|---|---|
-| Chỉ giúp câu giống hệt | So khớp chuỗi | Đường nhanh khớp tên; planner local |
-| Mất khi khởi động lại, không chia sẻ giữa tiến trình | RAM | Lưu PostgreSQL khi có website |
-| Kế hoạch sai được dùng lại | Không biết đúng sai | Nút báo sai để xóa khóa; hạn dùng |
+| Multi-hop gần như không cải thiện | Phần lớn cặp bị loại vì mơ hồ kiểu hoặc không kiểm được trước khi dựng truy vấn | Bổ sung kiểu entity đã duyệt, mở rộng literal quan hệ |
+| Cần model Stanza và extra `syntax-planner` | Phụ thuộc thêm | Ghi trong README; tắt được bằng cấu hình |
 
 ---
 
@@ -471,7 +458,6 @@ vector câu hỏi, không thêm lượt encode. Mặc định tắt; xem [kết 
 | Ảnh sai nơi xen vào khi nơi đã đúng | Không biết chắc nơi đúng | Như trên |
 | Ảnh gần trùng lặp lại | Xem mục 3 | Gộp khi hiển thị |
 | Chỉ 20 ảnh, không xem thêm | Chưa có phân trang | Trả nhiều hơn hoặc con trỏ trang |
-| Kết quả hiện ra chỉ sau khi planner xong | Một lượt trả lời | Trả ngay tìm cả câu (phần tìm ảnh khoảng 0,1 giây), cập nhật sau |
 
 ---
 
@@ -494,8 +480,7 @@ tên), `POST /v1/playground/run`, `/health/*`. Code: `search.py`, `playground.py
 | Lượt đầu chậm thêm khoảng 9 giây | Engine 1,4 giây, encoder 7,2 giây | Nạp nền lúc khởi động |
 | Index và metadata được đọc hai lần khi nạp | Engine và encoder cùng gọi `load_index` | Dùng chung một lần nạp |
 | `/health/ready` đòi PostgreSQL nhưng không kiểm tra Neo4j, encoder | Thừa kế từ scaffold | Kiểm đúng thành phần đang dùng |
-| Chưa có đăng nhập, giới hạn tần suất, hạn mức chi phí | Phạm vi demo (C28) | **Bắt buộc** trước khi mở ra mạng: mỗi câu mới tốn tiền |
-| Hủy ở trình duyệt không dừng lượt gọi planner | Gọi đồng bộ | Chấp nhận ở demo; kết quả vẫn vào cache |
+| Giới hạn tần suất chỉ có ở đăng nhập, theo từng tiến trình | Phạm vi demo (C28) | Rate limit chung tại gateway trước khi mở ra mạng |
 | Ảnh thu nhỏ không có giới hạn dung lượng hay dọn dẹp | Đơn giản hóa | Dọn theo dung lượng khi kho tăng |
 
 ---
@@ -514,7 +499,6 @@ pipeline. Next chuyển tiếp `/v1/*` tới backend. Code: `frontend/src/featur
 
 | Vấn đề còn lại | Nguyên nhân | Đề xuất |
 |---|---|---|
-| Chờ 10–15 giây với câu mới, chỉ có khung chờ | Đợi planner | Hiện kết quả tìm cả câu trước |
 | Không có test tự động | Chưa làm | Playwright cho luồng chính |
 | Chưa thử Firefox, Safari, trình đọc màn hình thật | Mới kiểm bằng Chrome | Thử tay, sửa theo kết quả |
 | Không có bộ lọc, phân trang, "xem thêm" | Phạm vi demo | Làm cùng API phân trang |
@@ -526,7 +510,7 @@ pipeline. Next chuyển tiếp `/v1/*` tới backend. Code: `frontend/src/featur
 ## 16. Đánh giá chất lượng
 
 **Cách làm.** Chấm theo đáp án **đã biết**: Recall@10, nDCG@10, đủ mục tiêu, vị trí ảnh đúng đầu tiên; trung bình theo họ ý định. Công cụ:
-`scripts/evaluate_retrieval.py`, `scripts/evaluate_planner_routes.py`. Chi tiết: [benchmark](evaluation/benchmarks.md),
+`scripts/evaluate_retrieval.py`, `scripts/evaluate_paper_planner.py`. Chi tiết: [benchmark](evaluation/benchmarks.md),
 [kết quả](evaluation/results.md).
 
 **Vì sao chọn:** không thể gán nhãn mọi ảnh cho mọi câu, nên chỉ kết luận trên ảnh đã biết và không báo precision **[Kỹ thuật]**. Tách
@@ -544,7 +528,6 @@ canonical/robustness và gộp biến thể cùng ý định để một câu vi
 | v2 sinh từ metadata, thuận lợi cho BM25 | Câu tự tạo | Viết từ ảnh hoặc lấy câu người dùng thật |
 | v3 nhỏ, một người viết, chỉ multi-hop | Nhân lực | Như trên; 24 câu nên chênh 2 câu chưa có ý nghĩa |
 | Ảnh đúng chưa gán nhãn bị tính là trượt | Chỉ biết một phần đáp án | Gán nhãn gộp từ top nhiều phương pháp |
-| Mỗi câu một lượt planner | Chi phí | Ba lượt cho bộ chính thức |
 | Nhãn q0300, q0320 chưa chốt | Bridge và đích cùng đối tượng | Chủ dự án quyết định |
 | PRD chưa có ngưỡng nghiệm thu chất lượng | Câu hỏi Q08 còn mở | Chốt sau khi có bộ mới |
 
@@ -552,15 +535,15 @@ canonical/robustness và gộp biến thể cùng ý định để một câu vi
 
 ## 17. Độ trễ toàn hệ thống
 
-Mục tiêu đã chốt: **p90 toàn pipeline ≤ 300 ms**. Việc tối ưu đang tạm gác (C28).
+Mục tiêu đã chốt: **p90 toàn pipeline ≤ 300 ms**.
 
 | Phần | p50 | p90 | Ghi chú |
 |---|---:|---:|---|
-| Planner | 10.700 ms | 16.400 ms | 233 lượt; không có khi trúng cache |
-| Tìm ảnh, single/multi-target (23 câu v1) | 198 ms | 330 ms | Đo riêng ngày 25/11/2026 |
-| Tìm ảnh, multi-hop (32 câu v3) | 367 ms | 472 ms | Như trên |
+| Toàn luồng phục vụ (bộ luật + nhánh paper), 230 câu dev | 178 ms | 251 ms | `paper-integrated-dev-v2`, một lượt đã làm nóng, không gồm HTTP |
+| Câu bộ luật lập được kế hoạch | | 222 ms | Như trên |
+| Câu đi nhánh paper | | 266 ms | Như trên |
 
-Thời gian trung bình mỗi câu trong phần tìm ảnh:
+Bảng dưới là số đo cũ ngày 25/11/2026, trước các tối ưu Qdrant; thời gian trung bình mỗi câu trong phần tìm ảnh:
 
 | Thành phần | Single/multi-target | Multi-hop |
 |---|---:|---:|
@@ -570,20 +553,8 @@ Thời gian trung bình mỗi câu trong phần tìm ảnh:
 | Qdrant lọc phạm vi | 8 ms | 30 ms |
 | BM25 | 8 ms | 12 ms |
 
-```mermaid
-flowchart LR
-    A["Câu hỏi"] --> B{"Trúng cache hoặc khớp tên?"}
-    B -->|"có: mục tiêu ít nhất 90%"| D["Tìm ảnh, cần dưới 220 ms"]
-    B -->|không| C["Planner local, hoặc LLM cho dưới 10% câu"]
-    C --> D
-    D --> E["Danh sách"]
-```
-
-Sơ đồ trên là **đề xuất**, chưa triển khai (trừ cache).
-
 | Nguyên nhân | Đề xuất | Dự kiến |
 |---|---|---|
-| LLM qua mạng, suy luận ẩn | Đường nhanh khớp tên, planner local, LLM chỉ dự phòng | Điều kiện bắt buộc để đạt 300 ms |
 | Encoder CPU | ONNX/OpenVINO, INT8, bỏ đệm thừa, cache vector câu | Chưa đo |
 | Nhiều lượt gọi Neo4j tuần tự | Nạp graph vào RAM, gộp truy vấn | Chưa đo |
 | Tìm theo phạm vi và tìm cả câu chạy lần lượt | Chạy song song | Chưa đo |
@@ -594,7 +565,7 @@ Sơ đồ trên là **đề xuất**, chưa triển khai (trừ cache).
 
 **Đang có.** Docker Compose cho Qdrant, Neo4j, PostgreSQL; chỉ mở trên localhost; dữ liệu ở volume. `uv.lock` và `package-lock.json` khóa phiên bản.
 222 unit test đạt (11 test tích hợp bỏ qua theo mặc định). Khóa API chỉ ở `.env` phía backend; test kiểm tra không lộ khóa và đường dẫn. Cypher có tham
-số, không chạy truy vấn do model sinh; chỉ dẫn lạ trong câu hỏi không đổi được schema đầu ra.
+số, không chạy truy vấn sinh tự do từ câu hỏi.
 
 **Vì sao chọn:** một người phát triển, chạy local trước **[Chốt C16, C17]**; PostgreSQL và migration giữ cho giai đoạn website.
 
@@ -605,7 +576,6 @@ số, không chạy truy vấn do model sinh; chỉ dẫn lạ trong câu hỏi 
 | Không sao lưu Qdrant/Neo4j | Dựng lại được từ nguồn | Snapshot khi dữ liệu thay đổi thường xuyên |
 | PostgreSQL, worker, 9 bảng chưa dùng | Làm trước cho website | Giữ hoặc gỡ: chờ quyết định |
 | Bộ đánh giá, graph, ảnh chỉ ở một máy | `var/` ngoài Git | Sao lưu riêng; mất máy là mất bộ v3 và graph thủ công |
-| Câu hỏi được gửi tới OpenAI | Planner dùng API | Ghi rõ cho người dùng; planner local nếu cần riêng tư |
 | Bản quyền ảnh chưa kiểm kê | Ảnh lấy từ báo, trang thương mại | Kiểm tra quyền trước khi công khai |
 
 ---
@@ -616,29 +586,26 @@ Mức độ: **Cao** là ảnh hưởng trực tiếp tới kết quả hoặc c
 
 | # | Vấn đề | Mức | Nguyên nhân gốc | Cải thiện | Công | API |
 |---|---|---|---|---|---|---|
-| 1 | Không có bộ kiểm chứng sạch | Cao | Đã dùng v1–v3 để sửa | Bộ mới có người duyệt | Vừa | Ít |
-| 2 | Planner chậm, không đạt 300 ms | Cao | LLM qua mạng | Đường nhanh, planner local | Lớn | Có |
-| 3 | Planner gán vai sai | Cao | Không biết tên trong kho; câu mơ hồ | Đối chiếu tên, luật ngữ pháp bằng code | Vừa | Không |
-| 4 | Chọn sai nơi ở multi-hop | Cao | Nơi giống nhau, graph thiếu vị trí, entity tách | Bổ sung graph, gộp entity, reranker | Vừa–lớn | Tùy |
-| 5 | Ảnh đúng xếp hạng thấp | Cao | Không có model nhìn cả câu và ảnh | Reranker | Lớn | Tùy |
-| 6 | Bước quá 64 token gây lỗi 503 | Vừa | Báo lỗi thay vì lùi về BM25 | Sửa nhỏ | Nhỏ | Không |
-| 7 | Kế hoạch sai cấu trúc bị bỏ | Vừa | Không thử lại | Thử lại một lần | Nhỏ | Khi lỗi |
-| 8 | Ảnh gần trùng | Vừa | Chỉ khử trùng theo byte | Băm cảm nhận, gộp hiển thị | Nhỏ | Không |
-| 9 | Chờ lâu mới thấy ảnh | Vừa | Trả một lần | Hiện tìm cả câu trước | Vừa | Không |
-| 10 | Encoder chiếm phần lớn thời gian tìm | Vừa | PyTorch CPU | ONNX/OpenVINO, cache vector | Vừa | Không |
-| 11 | Nhiều người dùng bị xếp hàng | Vừa | Khóa toàn cục | Gộp lô, thu hẹp khóa | Vừa | Không |
-| 12 | Chưa có đăng nhập, giới hạn chi phí | Cao nếu công khai | Phạm vi demo | Làm trước khi mở mạng | Lớn | Không |
-| 13 | Dữ liệu chỉ ở một máy | Vừa | Ngoài Git | Sao lưu | Nhỏ | Không |
-| 14 | Chưa đo quy mô lớn | Vừa | Chưa có dữ liệu | Thử 100 nghìn ảnh, HNSW | Lớn | Không |
+| 1 | Không có bộ kiểm chứng sạch | Cao | Đã dùng v1–v3 để sửa | Bộ mới có người duyệt | Vừa | Không |
+| 2 | Bộ luật không lập kế hoạch cho multi-hop | Cao | Luật chỉ phủ mẫu đơn giản | Mở rộng luật, cải thiện nhánh paper | Vừa–lớn | Không |
+| 3 | Chọn sai nơi ở multi-hop | Cao | Nơi giống nhau, graph thiếu vị trí, entity tách | Bổ sung graph, gộp entity, reranker | Vừa–lớn | Không |
+| 4 | Ảnh đúng xếp hạng thấp | Cao | Không có model nhìn cả câu và ảnh | Đo cross-encoder text đã có; reranker ảnh–văn bản | Lớn | Không |
+| 5 | Bước quá 64 token gây lỗi 503 | Vừa | Báo lỗi thay vì lùi về BM25 | Sửa nhỏ | Nhỏ | Không |
+| 6 | Ảnh gần trùng | Vừa | Chỉ khử trùng theo byte | Băm cảm nhận, gộp hiển thị | Nhỏ | Không |
+| 7 | Encoder chiếm phần lớn thời gian tìm | Vừa | PyTorch CPU | ONNX/OpenVINO, cache vector | Vừa | Không |
+| 8 | Nhiều người dùng bị xếp hàng | Vừa | Khóa toàn cục | Gộp lô, thu hẹp khóa | Vừa | Không |
+| 9 | Chưa có rate limit chung | Cao nếu công khai | Phạm vi demo | Làm trước khi mở mạng | Vừa | Không |
+| 10 | Dữ liệu chỉ ở một máy | Vừa | Ngoài Git | Sao lưu | Nhỏ | Không |
+| 11 | Chưa đo quy mô lớn | Vừa | Chưa có dữ liệu | Thử 100 nghìn ảnh, HNSW | Lớn | Không |
 
 **Thứ tự đề xuất**
 
-1. Sửa nhỏ, chắc chắn có lợi: #6, #7, #8, #13.
-2. #3 bằng output đã lưu, đồng thời soạn bộ mới cho #1.
-3. Bổ sung graph và gộp entity (#4), hiện kết quả sớm (#9).
-4. Đo trên bộ mới rồi quyết định reranker (#5).
-5. Quay lại độ trễ: #10, #11, rồi #2.
-6. #12 trước khi đưa ra ngoài mạng nội bộ; #14 khi có dữ liệu.
+1. Sửa nhỏ, chắc chắn có lợi: #5, #6, #10.
+2. Soạn bộ mới cho #1.
+3. Bổ sung graph và gộp entity (#3), mở rộng luật (#2).
+4. Đo trên bộ mới rồi quyết định reranker (#4).
+5. Độ trễ: #7, #8.
+6. #9 trước khi đưa ra ngoài mạng nội bộ; #11 khi có dữ liệu.
 
 **Quyết định còn chờ:** nhãn q0300/q0320; giữ hay gỡ PostgreSQL; ngưỡng chất lượng nghiệm thu; có nới C21/C23 để sinh caption và trích quan hệ
 bằng model hay không.

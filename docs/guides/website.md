@@ -142,7 +142,8 @@ snapshot phân trang cũ trả SEARCH_EXPIRED. Có thể có request đang tìm 
 ## Chuẩn bị tìm kiếm khi API khởi động
 
 Mặc định API nạp catalog/BM25/graph và SigLIP2 vào RAM ngay khi process khởi động, rồi warmup một lượt
-embedding văn bản + retrieval. Warmup không gọi planner hoặc mã hóa lại kho ảnh. Mỗi process có runtime
+tìm kiếm giống request thật (bộ luật, nhánh paper và rerank khi bật). Warmup không gọi API ngoài
+hoặc mã hóa lại kho ảnh. Mỗi process có runtime
 riêng. `/health/live` vẫn hoạt động trong lúc chuẩn bị; `/health/ready` trả 503 tới khi runtime sẵn sàng.
 `/health/search` trả trạng thái `preparing`, `ready` hoặc `failed`, không lộ chi tiết nội bộ.
 
@@ -299,4 +300,4 @@ Nếu phiên bản đổi ngay trước một request, request không được t
 Model SigLIP2 đã nạp được dùng lại khi model/revision, preprocessing, libraries, processor hash
 và số chiều tương thích. Thay cấu hình encoder thì model được nạp lại trong luồng nền.
 Publish và chuẩn bị tìm kiếm là hai trạng thái khác nhau: sau Publish có thể cần chờ vài giây
-đến khi backend báo ready. Không gọi planner/LLM trong bước chuẩn bị.
+đến khi backend báo ready. Bước chuẩn bị không gọi API ngoài.

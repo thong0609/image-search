@@ -31,7 +31,7 @@ Kết quả A/B và giới hạn ở [đánh giá](../evaluation/results.md).
 
 ## Planner
 
-Màn hình tìm ảnh và playground **không gọi LLM**; cả hai dùng `SearchService.plan`:
+Màn hình tìm ảnh và playground dùng chung `SearchService.plan`:
 
 1. Bộ luật (`planner/heuristic.py`, `IMAGE_SEARCH_PLANNER_LOCAL_MODE=heuristic`) lập kế hoạch cho
    câu có tên nơi trong catalog hoặc chỉ có mô tả thị giác.
@@ -40,9 +40,7 @@ Màn hình tìm ảnh và playground **không gọi LLM**; cả hai dùng `Searc
 3. `IMAGE_SEARCH_RETRIEVAL_PLACE_EXPANSION` (mặc định 0) tìm thêm trong nơi suy từ manh mối;
    `IMAGE_SEARCH_RETRIEVAL_RERANK_MODEL` (mặc định rỗng) bật cross-encoder xếp lại 20 ảnh đầu.
 
-`/v1/search` vẫn trả `plan_cached` để giữ tương thích, luôn `false`. Planner online (prompt
-`planner-draft-scope-v6`, `planner/router.py`, `planner/open_graph.py`) chỉ còn cho lệnh CLI và
-script đánh giá; không có trong luồng phục vụ.
+`/v1/search` vẫn trả `plan_cached` để giữ tương thích, luôn `false`.
 
 ## Xác định nơi chứa
 
@@ -79,8 +77,9 @@ bằng RRF và thêm nơi thứ 2–3 đã thử, không tốt hơn ([kết qu�
 
 ## Giới hạn
 
-- Điều kiện thị giác chỉ được xếp hạng, chưa kiểm chứng; chưa có reranker.
-- Planner chiếm phần lớn độ trễ, chưa đạt mục tiêu p90 < 300 ms.
+- Điều kiện thị giác chỉ được xếp hạng, chưa kiểm chứng; cross-encoder tùy chọn chỉ đọc tên và
+  mô tả, không nhìn ảnh.
+- Bộ luật chưa lập kế hoạch cho câu multi-hop; các câu đó tìm cả câu, có nhánh paper xếp lại.
 - Tên có thật nhưng không có trong kho, kèm mô tả, có thể nhận ảnh của nơi khác.
 
 ## Graph triples đã nối với retrieval
@@ -96,22 +95,19 @@ Retrieval vẫn dùng ánh xạ source entity/image để lọc Qdrant trước 
 OfflineEntity/OfflinePredicate/OFFLINE_FACT theo generation, không tạo node nguồn CSV.
 `source_scopes` trên entity là provenance; không coi nó là quan hệ ngữ nghĩa hoặc tự tạo PART_OF.
 `GraphPattern` có tối đa 8 node/8 cạnh, liên thông, result_node, tên/giá trị và hướng quan hệ.
-Tên biến do code tạo; predicate ID là tham số từ registry. Không chạy Cypher do LLM trả.
+Tên biến do code tạo; predicate ID là tham số từ registry. Không chạy Cypher sinh tự do.
 Tên riêng/giá trị khớp chính xác sau chuẩn hóa; loại bộ phận chung có thể dùng prefix có ranh giới
 để 'mặt tiền' khớp 'Mặt tiền ga A', không khớp 'Mái ga A'.
 
-Câu mẫu 'ảnh bên trong nơi có mặt tiền đỏ': graph tìm mặt tiền HAS_COLOR đỏ và PART_OF nơi;
-trả source IDs của nơi, rồi hybrid một lần trong phạm vi đó. Kế hoạch có một retrieve_images,
-không resolve_entity/visual bridge. Graph không khớp trả rỗng, không lấp ảnh toàn kho.
-Cảnh bên trong được hybrid xếp hạng theo mô tả ảnh đích; chưa có bằng chứng xác nhận cảnh thì
-không coi điểm hybrid là xác minh thị giác.
+Trên graph mở, pattern do nhánh paper (`planner/paper/`) dựng từ cây phụ thuộc của câu. Ví dụ
+'ảnh bên trong nơi có mặt tiền đỏ': graph tìm mặt tiền HAS_COLOR đỏ và PART_OF nơi, trả source
+IDs của nơi. Ảnh của tìm cả câu thuộc các nơi đó được đưa lên trước; không thêm hay bớt ảnh.
+Graph không khớp thì giữ nguyên thứ tự tìm cả câu. Cảnh bên trong được hybrid xếp hạng theo mô tả
+ảnh đích; chưa có bằng chứng xác nhận cảnh thì không coi điểm hybrid là xác minh thị giác.
 
-Planner giữ heuristic cho mẫu đơn giản. Với graph mở, phân tích LLM nhận registry liên quan
-(tối đa 40 tên và 40 quan hệ được chọn theo các node liên quan), trả pattern có cấu trúc.
-Code quyết định single/multi-target/multi-hop dựa trên mục tiêu và số cạnh. Cache gắn graph hash.
-SearchService tự nạp lại khi collection hoặc graph_config thay đổi; Playground dùng cùng planner
-quan hệ mở khi phiên bản đó đã active. Planner online vẫn dùng model cấu hình riêng của planner;
-đổi model offline sang Luna không tự đổi model planner.
+Bộ luật chỉ lập kế hoạch cho mẫu đơn giản. Kế hoạch có bước graph kiểu cũ (`resolve_entity`)
+không chạy trên graph mở; câu đó tìm cả câu, kèm nhánh paper khi bật. SearchService tự nạp lại
+khi collection hoặc graph_config thay đổi; Playground dùng cùng luồng.
 
 Giới hạn hiện tại: pattern thể hiện phép AND của quan hệ dương, đường đi hữu hạn; chưa có
 phủ định quan hệ, phép tổng hợp/count hoặc OR nhiều nhánh. Tên bộ phận khác cách diễn đạt và
